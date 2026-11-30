@@ -1,6 +1,15 @@
-# NEXT: SDK 0.3.0 published, inactive installation gated
+# NEXT: SDK 0.3.0 published and installed inactive, activation gated
 
-## Current publication receipt (2026-11-30 21:45Z)
+## Current inactive installation receipt (2026-11-30 22:47Z)
+
+- Operator separately approved a reversible isolated inactive m03 installation at `2026-11-30T22:01:57.303Z`, explicitly no service restart or activation. Exact published SDK wheel `9cb416d0` plus reviewed Orin wheel `cb14c852` are installed in new private `~/noema-inactive-m03-THY3CMwG/.venv`, not the running production environment.
+- Actual physical aarch64/Python 3.12.3 acceptance passed: installed Orin CLI/default/Phase II safety at 22:07:36Z, and this SDK's exact 29 package members/METADATA/credential-free refusals/sandbox preservation at 22:08:42Z. Details and boundaries: [installed-path-harness.md](../qualification/installed-path-harness.md).
+- Two rounds of independent review found unchecked-hash and sourceless bytecode and actual-metadata-path gaps in the initial verifier. Each was reproduced with assertion REDs and repaired without changing any package artifact. Startup-hook refusal was added the same way. 24 focused tests pass with all original 13 retained. Final actual-host SDK and Orin acceptance both passed at **22:47:27Z**, and the production-preservation comparison passed again at 22:47:28Z. Final helper hashes and bounded evidence are in the qualification document.
+- Production SDK remains 0.2.0. All six resident PIDs, restart counts, start metadata and public installed package bytes were identical before/after. No unit/configuration, private state, dashboard selection, live observation, migration, restart or world action occurred. Rollback is leaving the disjoint candidate unselected.
+- SDK **0.3.1** was released at 22:34:06Z from `d7e0886` (publish workflow succeeded; wheel and sdist on PyPI). Its only behavior change is #68, room-contract array presence. The inactive candidate stays pinned to the approved 0.3.0 wheel. Moving it to 0.3.1 needs its own approval and fresh verification of the release-built wheel.
+- Parent Orin #310 stays open. Bounded live entrypoint, trusted hardware/backend controls, authenticated private charter/migration/stop preflight and **separate single-resident activation approval** remain gates. Installation is not activation authority or live effectiveness. Historical publication-only statements below are superseded by this receipt.
+
+## Historical publication receipt (2026-11-30 21:45Z)
 
 - Publication explicitly approved at `2026-11-30T21:42:09.781Z`. Official release `v0.3.0` published at `21:43:11Z`, exact SDK source `9a8ba2818407082376ebeee7156318972cc7bfe9`. Workflow **46519675021** succeeded, including **331 tests passed in 40.53s**.
 - Public wheel and sdist downloaded without installation. Registry sizes/hashes, wheel RECORD and all 29 package members match qualified source. Isolated public-wheel metadata, CLI/user-agent and readonly API import pass. Exact public artifact hashes, evidence and boundaries: [published-0.3.0.md](../qualification/published-0.3.0.md). Earlier local artifact hashes below are historical, not registry artifacts.

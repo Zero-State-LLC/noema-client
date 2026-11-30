@@ -1,5 +1,14 @@
 # NEXT: authenticated readonly observation candidate
 
+## Current repair and qualification (2026-11-30 16:13Z)
+
+- PR #64 source `5ee1dc4cc59243e6dc50f4ce21d0c1e759bf3bd6` repairs independent finding4741806257 after three assertion RED failures. Authenticated WebSocket Player/Controller constraints survive rejected-observation session rollback. Repeated mismatches remain denied; credentials lacking cached IDs recover when a later response is corrected on the same socket. No API, permissions or reconnect-policy expansion.
+- OBSERVED exact repair: **331 tests passed**,50.19 s, owning REVIEW guard and scoped Ruff/diff checks pass.163 focused tests include repeated identity mismatch/recovery and legacy reconnect/resume. Full exact-head CI passed and fresh independent receipt7284318287 found no major issues on5ee1dc4. These are source receipts, not release approval.
+- Actual runtime/SDK/Orin HTTP campaign validates selected raw response against complete Draft Specs hosted schema. Isolated archived physical Orin qualification paired SDK5ee1dc4 with Orin e688e97:892 tests passed, zero skips,135.162 s, no installation or live world calls. Foundation48 and PhaseII13 retain both-host evaluator evidence, not live effectiveness.
+- Owning contract Specs PR483 complete schema25ee4ae has green build and independent no-major-issues receipt7284193058, but remains Draft/unaccepted. Runtime PR1008 and Orin PR308 are source-only candidates. Do not release, deploy, install or activate on these source receipts. Preserve legacy default observations, no-entry readonly semantics and independent recovery gates.
+
+## Historical initial qualification
+
 2026-11-30 15:57Z. Source-only continuation, not a release or approval.
 
 ## Exact candidate

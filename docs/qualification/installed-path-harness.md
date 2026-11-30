@@ -37,4 +37,37 @@ private migration safety, or permission to activate a canary.
 Worker validation on 2026-11-30: `tests/test_verify_installed.py` has 13 passing offline
 regressions, including changed/extra/missing/symlink package members, duplicate wheel members,
 sandbox drift, socket audit denials and rejection of nonisolated verifier invocation.
-Actual candidate installed-path execution remains the root operator's separate acceptance.
+
+Root's complete SDK suite also passed **344 tests, zero skips, 7 existing cleanup
+warnings in 47.02 s**. Scoped Ruff, machine and whitespace checks passed. Runtime
+package source and release version were not changed by this harness/handoff work.
+
+## Root physical installed-candidate acceptance, 2026-11-30
+
+The operator separately approved reversible isolated inactive m03 installation at
+`2026-11-30T22:01:57.303Z`, explicitly without restart or activation. Root created
+`~/noema-inactive-m03-THY3CMwG/.venv` on the physical Linux aarch64 Orin, using
+Python 3.12.3, the exact published SDK wheel and reviewed Orin wheel. Installation
+was offline with a cleared environment and `--no-index --no-deps --no-cache-dir`.
+The existing production venv was neither replaced nor selected away.
+
+At **22:08:42Z**, the actual candidate interpreter ran this script with `-I -B`
+from the private candidate directory, using the local public-wheel copy and exact
+SHA-256 `9cb416d074d110c553777d912ccbe9a6b80cafe23d7150c2fa5efafca873232e`.
+It returned exit 0 and:
+
+```json
+{"cli_unsafe_flag_refused":true,"isolated_admin_required":true,"ok":true,"package_members":29,"readonly_auth_required":true,"sandbox_unchanged":true,"version":"0.3.0","wheel_sha256":"9cb416d074d110c553777d912ccbe9a6b80cafe23d7150c2fa5efafca873232e"}
+```
+
+The separate Orin installed verifier passed at 22:07:36Z, including safe defaults,
+synthetic CLI and Phase II exit 4 before official-client/private-root access.
+Public installed production package bytes and all six resident PIDs, restart
+counts, start times and unit path metadata were identical before/after. Production
+SDK remains **0.2.0**. These are bounded local installation checks, not live
+connectivity or effectiveness. No private state, credentials, unit/configuration,
+service selection, restart, dashboard deployment, migration or world action was
+involved. Rollback is leaving the disjoint candidate unselected. Operational
+receipt: Orin `docs/agency/rollout/INACTIVE-INSTALLATION.md`, issue #322; parent
+Orin #310 remains open. Bounded live entrypoint, hardware/backend controls,
+authenticated private preflight and separate canary activation approval remain.

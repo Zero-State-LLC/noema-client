@@ -1,6 +1,13 @@
-# NEXT: SDK 0.3.0 published, inactive installation gated
+# NEXT: SDK 0.3.0 published and installed inactive, activation gated
 
-## Current publication receipt (2026-11-30 21:45Z)
+## Current inactive installation receipt (2026-11-30 22:08Z)
+
+- Operator separately approved a reversible isolated inactive m03 installation at `2026-11-30T22:01:57.303Z`, explicitly no service restart or activation. Exact published SDK wheel `9cb416d0` plus reviewed Orin wheel `cb14c852` are installed in new private `~/noema-inactive-m03-THY3CMwG/.venv`, not the running production environment.
+- Actual physical aarch64/Python 3.12.3 acceptance passed: installed Orin CLI/default/Phase II safety at 22:07:36Z, and this SDK's exact 29 package members/METADATA/credential-free refusals/sandbox preservation at 22:08:42Z. Details and boundaries: [installed-path-harness.md](../qualification/installed-path-harness.md).
+- Production SDK remains 0.2.0. All six resident PIDs, restart counts, start metadata and public installed package bytes were identical before/after. No unit/configuration, private state, dashboard selection, live observation, migration, restart or world action occurred. Rollback is leaving the disjoint candidate unselected.
+- Parent Orin #310 stays open. Bounded live entrypoint, trusted hardware/backend controls, authenticated private charter/migration/stop preflight and **separate single-resident activation approval** remain gates. Installation is not activation authority or live effectiveness. Historical publication-only statements below are superseded by this receipt.
+
+## Historical publication receipt (2026-11-30 21:45Z)
 
 - Publication explicitly approved at `2026-11-30T21:42:09.781Z`. Official release `v0.3.0` published at `21:43:11Z`, exact SDK source `9a8ba2818407082376ebeee7156318972cc7bfe9`. Workflow **46519675021** succeeded, including **331 tests passed in 40.53s**.
 - Public wheel and sdist downloaded without installation. Registry sizes/hashes, wheel RECORD and all 29 package members match qualified source. Isolated public-wheel metadata, CLI/user-agent and readonly API import pass. Exact public artifact hashes, evidence and boundaries: [published-0.3.0.md](../qualification/published-0.3.0.md). Earlier local artifact hashes below are historical, not registry artifacts.

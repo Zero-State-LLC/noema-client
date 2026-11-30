@@ -56,6 +56,7 @@ from noema_client.isolated import (
     is_isolated_world,
     require_isolated_admin_header,
 )
+from noema_client.identity import identity_error
 from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
 from noema_client.protocol import WebSocketGateway, derive_ws_url
@@ -447,6 +448,10 @@ class NoemaClient:
         return self.observation
 
     def observe(self) -> Observation:
+        """Observe compatibly, automatically ENTER_WORLD on missing membership.
+
+        Persistence-sensitive callers should use observe_readonly instead.
+        """
         result = self._require_gateway().send_command("OBSERVE", {})
         if not result.ok:
             err = result.error or {}
@@ -458,6 +463,84 @@ class NoemaClient:
         self.session.cycle = self.observation.cycle
         self.session.world = self.observation.world
         return self.observation
+
+    def observe_readonly(
+        self, *, require_identity: bool = False, expected_genesis_id: str | None = None,
+    ) -> Observation:
+        """Issue only OBSERVE, validating server scope before publishing state.
+
+        Identity syntax is not authentication. Strict mode additionally needs an
+        existing credential or authenticated session with Player/Controller IDs.
+        No enrollment, membership repair, or mutating command is attempted.
+        """
+        session_before = vars(self.session).copy()
+        try:
+            cred = self._credential or load_credential(self.config_home)
+            if cred:
+                if not _same_origin(self.server, cred.server):
+                    raise NoemaAuthError("CREDENTIAL_ORIGIN_MISMATCH", "credential origin mismatch",
+                                         failure=FailureClass.AUTH_REQUIRED)
+                if credential_state(cred.access_token) in {"expired", "invalid", "missing"}:
+                    raise NoemaAuthError("NOT_AUTHORIZED", "credential unavailable or expired",
+                                         failure=FailureClass.AUTH_REQUIRED)
+            if require_identity and not cred and not self.session.connected:
+                raise NoemaAuthError("AUTH_REQUIRED", "strict observation needs existing authorization",
+                                     failure=FailureClass.AUTH_REQUIRED)
+            gateway = self._require_gateway()
+            # AUTH_ACK belongs to the live socket, not the published observation
+            # session. A rejected observation rolls session fields back without
+            # discarding that socket's authenticated principal constraints.
+            socket = gateway if isinstance(gateway, WebSocketGateway) else None
+            if require_identity and any(
+                not (getattr(cred, key, None) or getattr(self.session, key)
+                     or getattr(socket, key, None))
+                for key in ("player_id", "controller_id")
+            ):
+                raise NoemaAuthError("AUTH_REQUIRED", "strict observation needs authenticated identity context",
+                                     failure=FailureClass.AUTH_REQUIRED)
+            result = gateway.send_command(
+                "OBSERVE", {"observation_schema": "noema.hosted-observation/1"}, retries=0,
+            )
+            if not result.ok:
+                err = result.error or {}
+                code = str(err.get("code") or "OBSERVE_FAILED")
+                message = str(err.get("message") or "observe failed")
+                raise_for_failure(result.failure, code, message)
+                raise NoemaError(code, message)
+            observed = to_observation(result.observation, world_status=result.world_status)
+            identity = observed.identity
+            previous = self.observation.identity if self.observation else None
+            if identity is None and (require_identity or expected_genesis_id is not None or previous):
+                raise identity_error("OBSERVATION_IDENTITY_REQUIRED", "observation identity missing")
+            if identity:
+                for key in ("player_id", "controller_id"):
+                    for expected in (getattr(cred, key, None), getattr(self.session, key),
+                                     getattr(socket, key, None)):
+                        if expected is not None and expected != getattr(identity, key):
+                            raise identity_error("OBSERVATION_IDENTITY_MISMATCH", f"{key} mismatch")
+                expectations = [("world_id", self.world_id), ("genesis_id", expected_genesis_id)]
+                if previous:
+                    expectations.extend((key, getattr(previous, key)) for key in
+                                        ("world_id", "genesis_id", "player_id", "controller_id"))
+                for key, expected in expectations:
+                    if expected is not None and expected != getattr(identity, key):
+                        raise identity_error("OBSERVATION_IDENTITY_MISMATCH", f"{key} mismatch")
+        except Exception:
+            vars(self.session).clear()
+            vars(self.session).update(session_before)
+            raise
+        self.observation = observed
+        if socket is not None:
+            self.session.transport = "websocket"
+            self.session.seal_sent = bool(self.seal)
+            self.session.resume = "stored" if socket.resume_token else "none"
+            if socket.player_id:
+                self.session.player_id = str(socket.player_id)
+            if socket.controller_id:
+                self.session.controller_id = str(socket.controller_id)
+        self.session.cycle = observed.cycle
+        self.session.world = identity.world_id if identity else observed.world
+        return observed
 
     def act(
         self,

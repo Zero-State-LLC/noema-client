@@ -30,7 +30,9 @@ def test_verification_recipe_is_private_and_cleans_up(tmp_path, failure):
 set -eu
 if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then
     test -d "$3"
-    test "$(stat -c %a "$3")" = 700
+    # GNU and BSD stat use different flags. Keep the exact private-mode check.
+    mode=$(stat -c %a "$3" 2>/dev/null || stat -f %Lp "$3")
+    test "$mode" = 700
     printf '%s\\n' "$3" >> "$RECIPE_LOG"
     [ "$RECIPE_FAILURE" != venv ] || exit 17
     mkdir -p "$3/bin"

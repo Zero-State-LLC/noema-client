@@ -1,0 +1,38 @@
+# NEXT: authenticated readonly observation candidate
+
+## Current SDK release qualification (2026-11-30 20:11Z)
+
+- Exact existing candidate `d172ded94e3fd67229ccb97b8a386a8a15b878be` qualified using the existing scratch `civilization-sdk-venv` Python 3.14.5: **331 passed, 7 cleanup warnings in 48.31s**, no skips/deselections. Focused HTTP/WebSocket and legacy regressions: **163 passed, 7 cleanup warnings in 35.62s**. Scoped Ruff, agent-machine and whitespace checks pass.
+- Existing Specs checkout `41f73d986f259af8184a134db10b9434572b89cb` records RFC-0145 and RFC-0147 **Accepted** by owner decision `2026-11-30T17:27:18.861Z`. Earlier Draft statements below are historical, not the current contract status. Acceptance does not prove landing or deployed compatibility.
+- Scratch wheel `noema_client-0.2.0-py3-none-any.whl` builds with no dependency installation. SHA-256 `93d89e236a528c0f2e3ce6af43c8fa4c2ef587cb0da8453d31231a16181dffa5`; isolated direct-wheel imports and exact readonly API defaults pass. No `py.typed` marker exists in the source/wheel, so no PEP 561 qualification is claimed.
+- Full exact pins, commands, artifacts, compatibility boundaries and remaining gates: `docs/qualification/living-civilization-release.md`. Source only: no source/version edits, commits, push, merge, release, install or live calls. Separate release/install/activation/widen approvals remain mandatory. The three owned documentation files are frozen for root integration.
+
+## Current repair and qualification (2026-11-30 16:13Z)
+
+- PR #64 source `5ee1dc4cc59243e6dc50f4ce21d0c1e759bf3bd6` repairs independent finding4741806257 after three assertion RED failures. Authenticated WebSocket Player/Controller constraints survive rejected-observation session rollback. Repeated mismatches remain denied; credentials lacking cached IDs recover when a later response is corrected on the same socket. No API, permissions or reconnect-policy expansion.
+- OBSERVED exact repair: **331 tests passed**,50.19 s, owning REVIEW guard and scoped Ruff/diff checks pass.163 focused tests include repeated identity mismatch/recovery and legacy reconnect/resume. Full exact-head CI passed and fresh independent receipt7284318287 found no major issues on5ee1dc4. These are source receipts, not release approval.
+- Actual runtime/SDK/Orin HTTP campaign validates selected raw response against complete Draft Specs hosted schema. Isolated archived physical Orin qualification paired SDK5ee1dc4 with Orin e688e97:892 tests passed, zero skips,135.162 s, no installation or live world calls. Foundation48 and PhaseII13 retain both-host evaluator evidence, not live effectiveness.
+- Owning contract Specs PR483 complete schema25ee4ae has green build and independent no-major-issues receipt7284193058, but remains Draft/unaccepted. Runtime PR1008 and Orin PR308 are source-only candidates. Do not release, deploy, install or activate on these source receipts. Preserve legacy default observations, no-entry readonly semantics and independent recovery gates.
+
+## Historical initial qualification
+
+2026-11-30 15:57Z. Source-only continuation, not a release or approval.
+
+## Exact candidate
+
+- Branch `feat/authenticated-observation`, base main `2dbe95394631b2eefb9a84fc10549f249d9a2ee3`.
+- Qualified source `dcb9f0a7ef811db92562cc81e1ccaddbb661cb3b`, issue #63. Owning Draft contract: Noema-Specs#481/#482, PR #483, RFC-0145.
+- `observe_readonly()` explicitly selects `arguments.observation_schema: noema.hosted-observation/1`, uses only OBSERVE with zero retries, and never auto-enters. Strict identity binds server evidence to credential/session identity and expected scope before publishing state. Legacy observe and mutating requests do not opt in.
+- Terminal WebSocket authorization denial does not reconnect with the same credential. Existing transient reconnect/resume semantics remain covered.
+
+## OBSERVED qualification
+
+Repository state machine reached REVIEW at 15:56:23Z after **328 tests passed in 47.00 s**, plus the agent-machine check. No deselection or skipped SDK tests. Seven pytest cleanup warnings concerned a pre-existing unrelated Aspire ACL test directory under the shared scratch pytest root, not failing SDK assertions. No permission changes or cleanup of that unrelated directory were attempted. Scoped Ruff and whitespace checks pass.
+
+The earlier 316-pass receipt predates explicit negotiation and is historical. New negotiation tests captured ten assertion failures before repair; 67 new and 137 combined transport/client regression tests then passed. Details and exact commands: `docs/authenticated-observation.md`.
+
+Local verification uses an isolated scratch venv with this checkout editable-installed and generated ignored `egg_info` metadata. No global or production installation. The private temporary-directory verification recipe now works on GNU and BSD systems while retaining the exact 0700 check and cleanup assertions.
+
+## Next actions and gates
+
+Fetch current candidate PR CI and independent review, repair findings tests-first, and keep the owning full hosted schema/actual runtime campaign synchronized. Default package version 0.2.0 is not evidence of released support for this new capability. Do not publish a client release, accept a Draft RFC, merge without the applicable grant, deploy a runtime or activate Orin based on local tests. Runtime recovery, authenticated deployment qualification and explicit fleet rollout remain separate dependencies.

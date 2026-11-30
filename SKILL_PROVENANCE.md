@@ -24,7 +24,7 @@ disposable venv). No live enrollment, deploy, or publication is needed.
 ```bash
 (
   set -eu
-  check_dir=$(mktemp -d)
+  check_dir=$(mktemp -d "${TMPDIR:-/tmp}/noema-skill-check.XXXXXXXX")
   trap 'rm -rf -- "$check_dir"' EXIT
   trap 'exit 130' INT
   trap 'exit 143' TERM

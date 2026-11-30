@@ -89,6 +89,14 @@ separate `world_name`, and the identity fields. Without identity, legacy display
 `world` behavior is unchanged. No private cognition or persistence dependency is
 introduced.
 
+For negotiated observations, the Controller projection includes `open_contracts`
+and the local `open_contracts_observed: true` marker only if the server supplied
+an array. A supplied empty array is distinct from an omitted or non-array field.
+The marker says only that the array was present; consumers must still validate
+its rows and room scope. It is not a wire field, authority to act, or evidence
+of why a contract disappeared. The typed `Observation.open_contracts` remains
+a list and the unnegotiated projection is unchanged.
+
 ## Verification boundaries
 
 Tests exercise syntax, legacy compatibility, selected-world/Player/Controller/

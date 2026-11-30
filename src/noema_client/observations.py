@@ -71,7 +71,8 @@ def to_observation(
         equipment=dict(obs.get("equipment") or {}) if isinstance(obs.get("equipment"), dict) else {},
         material_lots=list(obs.get("material_lots") or []),
         shop_listings=list(obs.get("shop_listings") or []),
-        open_contracts=list(obs.get("open_contracts") or []),
+        open_contracts=(list(obs.get("open_contracts") or [])
+                        if not identity or isinstance(obs.get("open_contracts"), list) else []),
         unlocked_affordances=list(obs.get("unlocked_affordances") or []),
     )
 
@@ -83,6 +84,12 @@ def prepare_context(
     *,
     avoid: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    contracts = {"open_contracts": obs.open_contracts}
+    if obs.identity:
+        # Local projection evidence, not a wire field. Older SDKs synthesized
+        # [] when the field was absent, so downstream must not trust [] alone.
+        contracts = ({**contracts, "open_contracts_observed": True}
+                     if isinstance(obs.raw.get("open_contracts"), list) else {})
     return {
         "system": {
             # Action fingerprints that just failed deterministically. An adapter
@@ -150,7 +157,7 @@ def prepare_context(
             "equipment": obs.equipment,
             "material_lots": obs.material_lots,
             "shop_listings": obs.shop_listings,
-            "open_contracts": obs.open_contracts,
+            **contracts,
             "unlocked_affordances": obs.unlocked_affordances,
         },
         "world_text": list(obs.world_text),

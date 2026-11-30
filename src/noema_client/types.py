@@ -39,6 +39,22 @@ class Affordance:
     raw: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class ObservationIdentity:
+    """Server-reported scope, not a portable proof of authentication."""
+
+    identity_schema: str
+    world_id: str
+    genesis_id: str
+    player_id: str
+    controller_id: str
+    profile: str
+    protocol: str
+    cycle: int
+    sequence: int
+    revision: int | None = None
+
+
 @dataclass
 class Observation:
     world: str | None = None
@@ -76,6 +92,7 @@ class Observation:
     shop_listings: list[Any] = field(default_factory=list)
     open_contracts: list[Any] = field(default_factory=list)
     unlocked_affordances: list[Any] = field(default_factory=list)
+    identity: ObservationIdentity | None = None
 
     def __str__(self) -> str:
         loc = (self.location or {}).get("name") or "?"

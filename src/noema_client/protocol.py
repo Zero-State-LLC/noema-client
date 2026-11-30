@@ -19,6 +19,16 @@ from noema_client.transport import classify, payload_is_resync
 from noema_client.types import CommandResult
 
 
+def _classify_response(payload: dict[str, Any], status: int | None) -> FailureClass | None:
+    """WebSocket errors need no HTTP status to identify terminal auth failure."""
+    error = payload.get("error")
+    if isinstance(error, dict) and str(error.get("code") or "").upper() in {
+        "NOT_AUTHORIZED", "AUTH_REQUIRED", "TOKEN_EXPIRED", "TOKEN_REVOKED",
+    }:
+        return FailureClass.AUTH_REQUIRED
+    return classify(payload, status)
+
+
 def derive_ws_url(endpoint: str) -> str:
     parsed = urlparse(endpoint)
     scheme = "wss" if parsed.scheme in {"https", "wss"} else "ws"
@@ -221,15 +231,9 @@ class WebSocketGateway:
                     resync_left -= 1
                     time.sleep(0.05)
                     continue
-                if str(payload.get("type") or "") == "ERROR":
-                    err = payload.get("error") if isinstance(payload.get("error"), dict) else {}
-                    code = str(err.get("code") or "").upper()
-                    if code in {"NOT_AUTHORIZED", "AUTH_REQUIRED"} and attempt + 1 < attempts:
-                        self._auth()
-                        continue
-                    if code in {"NOT_AUTHORIZED", "AUTH_REQUIRED"}:
-                        self._reconnect()
-                        continue
+                # A server authorization denial is terminal, not a socket
+                # failure. Do not reauthenticate or reconnect with the same
+                # credential. Transport exceptions below retain their retries.
                 last_exc = None
                 break
             except (NoemaProtocolError, TimeoutError, ConnectionError, OSError) as exc:
@@ -268,7 +272,7 @@ class WebSocketGateway:
             merged = dict(body)
             if err:
                 merged["error"] = err
-            failure = classify(merged, status_hint)
+            failure = _classify_response(merged, status_hint)
             return CommandResult(
                 ok=False,
                 observation=body.get("observation") if isinstance(body.get("observation"), dict) else None,
@@ -296,7 +300,7 @@ class WebSocketGateway:
             error=body_error,
             settled=body.get("settled") if isinstance(body.get("settled"), bool) else None,
             http_status=None,
-            failure=None if ok else (classify(body, None) or FailureClass.ACTION_REJECTED),
+            failure=None if ok else (_classify_response(body, None) or FailureClass.ACTION_REJECTED),
             idempotency_key=key,
             request_id=req_id,
             world_status=body.get("world_status") if isinstance(body.get("world_status"), str) else None,

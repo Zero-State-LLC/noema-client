@@ -16,9 +16,10 @@ from noema_client.errors import (
     NoemaWorldIncident,
     NoemaWorldPaused,
 )
-from noema_client.types import ActionProposal, Affordance, Observation
+from noema_client.types import ActionProposal, Affordance, Observation, ObservationIdentity
 
 __all__ = [
+    "ObservationIdentity",
     "ActionProposal",
     "Affordance",
     "NoemaActionRejected",

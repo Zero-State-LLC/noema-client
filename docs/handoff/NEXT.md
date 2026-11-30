@@ -1,5 +1,12 @@
 # NEXT: authenticated readonly observation candidate
 
+## Current SDK release qualification (2026-11-30 20:11Z)
+
+- Exact existing candidate `d172ded94e3fd67229ccb97b8a386a8a15b878be` qualified using the existing scratch `civilization-sdk-venv` Python 3.14.5: **331 passed, 7 cleanup warnings in 48.31s**, no skips/deselections. Focused HTTP/WebSocket and legacy regressions: **163 passed, 7 cleanup warnings in 35.62s**. Scoped Ruff, agent-machine and whitespace checks pass.
+- Existing Specs checkout `41f73d986f259af8184a134db10b9434572b89cb` records RFC-0145 and RFC-0147 **Accepted** by owner decision `2026-11-30T17:27:18.861Z`. Earlier Draft statements below are historical, not the current contract status. Acceptance does not prove landing or deployed compatibility.
+- Scratch wheel `noema_client-0.2.0-py3-none-any.whl` builds with no dependency installation. SHA-256 `93d89e236a528c0f2e3ce6af43c8fa4c2ef587cb0da8453d31231a16181dffa5`; isolated direct-wheel imports and exact readonly API defaults pass. No `py.typed` marker exists in the source/wheel, so no PEP 561 qualification is claimed.
+- Full exact pins, commands, artifacts, compatibility boundaries and remaining gates: `docs/qualification/living-civilization-release.md`. Source only: no source/version edits, commits, push, merge, release, install or live calls. Separate release/install/activation/widen approvals remain mandatory. The three owned documentation files are frozen for root integration.
+
 ## Current repair and qualification (2026-11-30 16:13Z)
 
 - PR #64 source `5ee1dc4cc59243e6dc50f4ce21d0c1e759bf3bd6` repairs independent finding4741806257 after three assertion RED failures. Authenticated WebSocket Player/Controller constraints survive rejected-observation session rollback. Repeated mismatches remain denied; credentials lacking cached IDs recover when a later response is corrected on the same socket. No API, permissions or reconnect-policy expansion.

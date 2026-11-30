@@ -1,7 +1,12 @@
 # Authenticated observation (candidate source only)
 
-This SDK lane implements the proposed RFC-0145 identity extension. The RFC is
-proposed, not accepted. This is not a release, deployment or protocol promotion.
+As of 2026-11-30T20:11Z, RFC-0145 and RFC-0147 are **Accepted** in the existing
+Specs checkout `41f73d986f259af8184a134db10b9434572b89cb`, with the owner decision
+at `2026-11-30T17:27:18.861Z`. This candidate implements the RFC-0145 identity
+extension, but acceptance is not release, installation, activation or widening
+approval. Current exact-source qualification and artifacts are recorded in
+`docs/qualification/living-civilization-release.md`. Earlier proposed/Draft
+wording and receipts below describe their historical source-lane context.
 
 ## Read without entering
 

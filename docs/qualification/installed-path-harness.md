@@ -42,6 +42,34 @@ Root's complete SDK suite also passed **344 tests, zero skips, 7 existing cleanu
 warnings in 47.02 s**. Scoped Ruff, machine and whitespace checks passed. Runtime
 package source and release version were not changed by this harness/handoff work.
 
+## Independent-review repair
+
+The initial 22:08:42Z receipt above is preserved as a historical checkpoint.
+PR #69 review `6121596397` demonstrated that `-B` disables bytecode writes but
+still reads unchecked-hash caches, and that checking `dist.locate_file('')`
+checks the site root rather than the actual metadata anchor. Neither initial
+check alone established the intended installed-byte equivalence.
+
+Three assertion REDs were captured against unchanged verifier source before the
+repair. The repaired script chooses a new empty private bytecode lookup directory
+before SDK import and rejects symlink components in the concrete metadata
+anchor and METADATA file before reading them. The original 13 tests remain
+unchanged. The focused suite now has **20 passing tests**, including an actual
+unchecked-hash cache containing version 9.9.9 with restored wheel-identical
+source, external and internal metadata-directory/file symlinks, clean installed
+candidate and unchanged candidate bytes. The real import reports 0.3.0, never
+the cached 9.9.9. Source package files and published wheels are not changed.
+
+Repaired verifier SHA-256:
+`b3fae57e50628963c3cfa5297ddf06f8cd26214dffa219510cfaa3a2d1bfe2ed`.
+Root reran this exact helper against the already installed physical candidate at
+**22:24:16Z**, exit 0 with all 29 package members, version 0.3.0 and all four
+fail-closed/sandbox booleans true. The repeated production comparison again
+confirmed unchanged public package bytes, all six resident processes/restarts,
+and no executable using the candidate. Complete owning-guard and fresh review
+receipts belong on the PR. No reinstall, service selection, private migration or
+activation is authorized or performed by this repair.
+
 ## Root physical installed-candidate acceptance, 2026-11-30
 
 The operator separately approved reversible isolated inactive m03 installation at

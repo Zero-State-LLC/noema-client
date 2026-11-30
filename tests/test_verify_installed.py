@@ -1,6 +1,10 @@
 """Offline verifier regressions. No installation or real credential access."""
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
+import py_compile
+import shutil
 import socket
 import subprocess
 import sys
@@ -12,6 +16,109 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'verify_installed.py'
 spec = importlib.util.spec_from_file_location('verify_installed', SCRIPT)
 verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
+
+
+@pytest.fixture
+def installed_candidate(tmp_path):
+    """Copy source into an install-shaped tree without installing any package."""
+    prefix = tmp_path / 'prefix'
+    site = prefix / 'site-packages'
+    package = site / 'noema_client'
+    shutil.copytree(SCRIPT.parents[1] / 'src' / 'noema_client', package,
+                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
+    metadata = site / 'noema_client-0.3.0.dist-info'
+    metadata.mkdir()
+    (metadata / 'METADATA').write_text('Metadata-Version: 2.1\nName: noema-client\nVersion: 0.3.0\n')
+    wheel = tmp_path / 'candidate.whl'
+    with zipfile.ZipFile(wheel, 'w') as archive:
+        for path in sorted(site.rglob('*')):
+            if path.is_file():
+                archive.write(path, path.relative_to(site).as_posix())
+    return prefix, site, package, metadata, wheel
+
+
+def run_installed_candidate(candidate):
+    prefix, site, _, _, wheel = candidate
+    # -I removes checkout/PYTHONPATH imports. Only this synthetic candidate is
+    # added, retaining the existing interpreter's already-installed dependencies.
+    bootstrap = '''
+import json, runpy, sys
+sys.prefix = sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+script, wheel, digest = sys.argv[3:]
+sys.argv = [script, '--wheel', wheel, '--sha256', digest, '--prefix', sys.prefix]
+namespace = runpy.run_path(script)
+code = namespace['main']()
+if 'noema_client' in sys.modules:
+    print(json.dumps({'imported_version': sys.modules['noema_client'].__version__}))
+raise SystemExit(code)
+'''
+    result = subprocess.run(
+        [sys.executable, '-I', '-B', '-c', bootstrap, str(prefix), str(site),
+         str(SCRIPT), str(wheel), hashlib.sha256(wheel.read_bytes()).hexdigest()],
+        capture_output=True, text=True, check=False,
+    )
+    return result, [json.loads(line) for line in result.stdout.splitlines()]
+
+
+def test_clean_installed_candidate_passes(installed_candidate):
+    result, receipts = run_installed_candidate(installed_candidate)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert receipts[0]['ok'] is True
+    assert receipts[1]['imported_version'] == '0.3.0'
+
+
+def test_unchecked_hash_bytecode_cannot_override_verified_source(installed_candidate):
+    _, _, package, _, _ = installed_candidate
+    version = package / '_version.py'
+    original = version.read_bytes()
+    version.write_text('__version__ = "9.9.9"\n')
+    cache = Path(py_compile.compile(
+        str(version), doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+    ))
+    version.write_bytes(original)
+    assert int.from_bytes(cache.read_bytes()[4:8], 'little') == 1
+    before = verifier.snapshot(package)
+    result, receipts = run_installed_candidate(installed_candidate)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert receipts[0]['ok'] is True
+    assert receipts[1]['imported_version'] == '0.3.0', receipts
+    assert verifier.snapshot(package) == before
+
+
+@pytest.mark.parametrize('target', ['directory', 'file'])
+@pytest.mark.parametrize('location', ['external', 'internal'])
+def test_external_distribution_metadata_symlink_rejected(
+    installed_candidate, tmp_path, target, location,
+):
+    prefix, _, _, metadata, _ = installed_candidate
+    destination = tmp_path if location == 'external' else prefix
+    if target == 'directory':
+        external = destination / 'relocated.dist-info'
+        metadata.rename(external)
+        metadata.symlink_to(external, target_is_directory=True)
+    else:
+        external = destination / 'relocated-METADATA'
+        (metadata / 'METADATA').rename(external)
+        (metadata / 'METADATA').symlink_to(external)
+    before = verifier.snapshot(tmp_path)
+    result, receipts = run_installed_candidate(installed_candidate)
+    assert result.returncode == 1, receipts
+    assert receipts[0]['ok'] is False
+    assert 'metadata' in receipts[0]['error']
+    assert verifier.snapshot(tmp_path) == before
+
+
+def test_actual_metadata_directory_outside_candidate_rejected(tmp_path):
+    prefix = tmp_path / 'prefix'
+    prefix.mkdir()
+    outside = tmp_path / 'outside.dist-info'
+    outside.mkdir()
+    (outside / 'METADATA').write_text('Name: noema-client\nVersion: 0.3.0\n')
+    dist = verifier.importlib.metadata.PathDistribution(outside)
+    with pytest.raises(verifier.VerificationError, match='metadata outside'):
+        verifier.installed_metadata(dist, prefix)
 
 
 @pytest.fixture

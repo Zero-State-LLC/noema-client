@@ -65,6 +65,27 @@ def compare_package(wheel: Path, package: Path) -> int:
     return len(expected)
 
 
+def installed_metadata(dist: importlib.metadata.Distribution, prefix: Path) -> str:
+    """Validate the concrete metadata anchor, not locate_file('')'s site root."""
+    require(isinstance(dist, importlib.metadata.PathDistribution),
+            'distribution metadata is not filesystem-backed')
+    # PathDistribution has no public metadata-directory accessor. Its concrete
+    # anchor is needed because locate_file('') is only the containing site root.
+    root = Path(dist._path).absolute()
+    metadata = root / 'METADATA'
+    require(metadata.is_relative_to(prefix), 'distribution metadata outside candidate prefix')
+    path = prefix
+    # Check ancestors first so inspecting the file never traverses a symlinked
+    # metadata directory, even when its destination is still inside the prefix.
+    for part in metadata.relative_to(prefix).parts:
+        path = path / part
+        require(not path.is_symlink(), 'distribution metadata contains a symlink')
+    require(metadata.resolve().is_relative_to(prefix),
+            'distribution metadata outside candidate prefix')
+    require(root.is_dir() and metadata.is_file(), 'distribution metadata is not a directory/file')
+    return metadata.read_text(encoding='utf-8')
+
+
 def deny_network(event: str, args: tuple) -> None:
     if event.startswith('socket.') and event not in {'socket.gethostname'}:
         raise VerificationError('network operation attempted during offline acceptance')
@@ -123,6 +144,12 @@ def main() -> int:
         sys.addaudithook(deny_network)
         with tempfile.TemporaryDirectory(prefix='noema-installed-offline-') as temporary:
             sandbox = Path(temporary)
+            # -B disables writes, not reads. An empty private lookup namespace
+            # prevents even unchecked-hash installed caches from overriding the
+            # source bytes compared with the pinned wheel below.
+            cache = sandbox / 'pycache'
+            cache.mkdir()
+            sys.pycache_prefix = str(cache)
             os.environ.update(HOME=str(sandbox), XDG_CONFIG_HOME=str(sandbox / 'xdg'),
                               NOEMA_CONFIG_DIR=str(sandbox / 'config'))
             import noema_client
@@ -130,12 +157,11 @@ def main() -> int:
             require(package.is_relative_to(prefix), 'SDK imported outside candidate prefix')
             members = compare_package(args.wheel, package)
             dist = importlib.metadata.distribution('noema-client')
-            require(Path(dist.locate_file('')).resolve().is_relative_to(prefix),
-                    'distribution metadata outside candidate prefix')
+            installed = installed_metadata(dist, prefix)
             with zipfile.ZipFile(args.wheel) as archive:
                 metadata = [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')]
                 require(len(metadata) == 1, 'ambiguous candidate metadata')
-                require(dist.read_text('METADATA') == archive.read(metadata[0]).decode(),
+                require(installed == archive.read(metadata[0]).decode(),
                         'installed distribution metadata differs from candidate')
             receipt = probe(sandbox)
         print(json.dumps({'ok': True, 'package_members': members, 'version': dist.version,

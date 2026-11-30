@@ -87,6 +87,35 @@ def test_unchecked_hash_bytecode_cannot_override_verified_source(installed_candi
     assert verifier.snapshot(package) == before
 
 
+def test_sourceless_package_shadow_rejected_before_sdk_import(installed_candidate, tmp_path):
+    _, _, package, _, _ = installed_candidate
+    shadow = package / '_version'
+    shadow.mkdir()
+    source = tmp_path / 'shadow.py'
+    source.write_text('__version__ = "9.9.9"\n')
+    py_compile.compile(str(source), cfile=str(shadow / '__init__.pyc'), doraise=True)
+    before = verifier.snapshot(package)
+    result, receipts = run_installed_candidate(installed_candidate)
+    assert result.returncode == 1, receipts
+    assert receipts[0]['ok'] is False
+    assert all('imported_version' not in receipt for receipt in receipts), receipts
+    assert verifier.snapshot(package) == before
+
+
+@pytest.mark.parametrize('hook', ['startup.pth', 'sitecustomize.py', 'usercustomize'])
+def test_site_startup_hooks_rejected_before_sdk_import(installed_candidate, hook):
+    _, site, _, _, _ = installed_candidate
+    if '.' in hook:
+        (site / hook).write_text('')
+    else:
+        (site / hook).mkdir()
+    result, receipts = run_installed_candidate(installed_candidate)
+    assert result.returncode == 1, receipts
+    assert receipts[0]['ok'] is False
+    assert 'startup' in receipts[0]['error']
+    assert all('imported_version' not in receipt for receipt in receipts), receipts
+
+
 @pytest.mark.parametrize('target', ['directory', 'file'])
 @pytest.mark.parametrize('location', ['external', 'internal'])
 def test_external_distribution_metadata_symlink_rejected(

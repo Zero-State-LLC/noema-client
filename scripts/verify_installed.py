@@ -11,6 +11,7 @@ import argparse
 import contextlib
 import hashlib
 import importlib.metadata
+import importlib.util
 import io
 import json
 import os
@@ -59,7 +60,10 @@ def compare_package(wheel: Path, package: Path) -> int:
     require(not package.is_symlink(), 'installed package is a symlink')
     for path in package.rglob('*'):
         require(not path.is_symlink(), 'installed package contains a symlink')
-        if path.is_file() and '__pycache__' not in path.parts and path.suffix != '.pyc':
+        # Only generated caches inside __pycache__ are exempt: the private lookup
+        # prefix means they are never read. Sourceless .pyc, extension modules or
+        # any other extra file elsewhere can be imported, so they count as drift.
+        if path.is_file() and '__pycache__' not in path.relative_to(package).parts:
             actual['noema_client/' + path.relative_to(package).as_posix()] = path.read_bytes()
     require(actual == expected, 'installed package members differ from candidate wheel')
     return len(expected)
@@ -84,6 +88,13 @@ def installed_metadata(dist: importlib.metadata.Distribution, prefix: Path) -> s
             'distribution metadata outside candidate prefix')
     require(root.is_dir() and metadata.is_file(), 'distribution metadata is not a directory/file')
     return metadata.read_text(encoding='utf-8')
+
+
+def startup_hooks(directory: Path) -> list[str]:
+    """Site-directory entries that Python's site module can execute at startup."""
+    return sorted(entry.name for entry in directory.iterdir()
+                  if entry.name.endswith('.pth')
+                  or entry.name.split('.', 1)[0] in {'sitecustomize', 'usercustomize'})
 
 
 def deny_network(event: str, args: tuple) -> None:
@@ -152,10 +163,28 @@ def main() -> int:
             sys.pycache_prefix = str(cache)
             os.environ.update(HOME=str(sandbox), XDG_CONFIG_HOME=str(sandbox / 'xdg'),
                               NOEMA_CONFIG_DIR=str(sandbox / 'config'))
-            import noema_client
-            package = Path(noema_client.__file__).resolve().parent
+            # Locate without executing, and verify every importable member before
+            # any SDK code runs. Shadowing packages must refuse, not be imported.
+            spec = importlib.util.find_spec('noema_client')
+            require(spec is not None and spec.origin is not None
+                    and spec.submodule_search_locations is not None, 'SDK package not found')
+            require(not Path(spec.origin).parent.is_symlink(), 'installed package is a symlink')
+            package = Path(spec.origin).resolve().parent
             require(package.is_relative_to(prefix), 'SDK imported outside candidate prefix')
+            # Startup hooks inside the candidate would run code that was never
+            # compared with the wheel. This detects drift; it cannot defend
+            # against a hook built to subvert this interpreter before main().
+            sites = {package.parent}
+            for entry in sys.path:
+                candidate_site = Path(entry or '.').resolve()
+                if candidate_site.is_relative_to(prefix) and candidate_site.is_dir():
+                    sites.add(candidate_site)
+            require(not any(startup_hooks(site) for site in sites),
+                    'candidate site directory contains startup hooks')
             members = compare_package(args.wheel, package)
+            import noema_client
+            require(Path(noema_client.__file__).resolve().parent == package,
+                    'SDK import differs from verified package')
             dist = importlib.metadata.distribution('noema-client')
             installed = installed_metadata(dist, prefix)
             with zipfile.ZipFile(args.wheel) as archive:

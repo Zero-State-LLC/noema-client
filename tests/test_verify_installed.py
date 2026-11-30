@@ -1,4 +1,5 @@
 """Offline verifier regressions. No installation or real credential access."""
+import ast
 import hashlib
 import importlib.util
 import json
@@ -18,6 +19,16 @@ verifier = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(verifier)
 
 
+def source_version(package):
+    """Read __version__ from source without importing the package."""
+    tree = ast.parse((package / '_version.py').read_text())
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and any(getattr(t, 'id', None) == '__version__' for t in node.targets)):
+            return ast.literal_eval(node.value)
+    raise AssertionError('no __version__ in source')
+
+
 @pytest.fixture
 def installed_candidate(tmp_path):
     """Copy source into an install-shaped tree without installing any package."""
@@ -26,9 +37,13 @@ def installed_candidate(tmp_path):
     package = site / 'noema_client'
     shutil.copytree(SCRIPT.parents[1] / 'src' / 'noema_client', package,
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
-    metadata = site / 'noema_client-0.3.0.dist-info'
+    # The source version, not a pinned literal: these tests check that the
+    # verified source is what runs, whatever release the checkout carries.
+    version = source_version(package)
+    metadata = site / f'noema_client-{version}.dist-info'
     metadata.mkdir()
-    (metadata / 'METADATA').write_text('Metadata-Version: 2.1\nName: noema-client\nVersion: 0.3.0\n')
+    (metadata / 'METADATA').write_text(
+        f'Metadata-Version: 2.1\nName: noema-client\nVersion: {version}\n')
     wheel = tmp_path / 'candidate.whl'
     with zipfile.ZipFile(wheel, 'w') as archive:
         for path in sorted(site.rglob('*')):
@@ -65,13 +80,15 @@ def test_clean_installed_candidate_passes(installed_candidate):
     result, receipts = run_installed_candidate(installed_candidate)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert receipts[0]['ok'] is True
-    assert receipts[1]['imported_version'] == '0.3.0'
+    assert receipts[1]['imported_version'] == source_version(installed_candidate[2])
 
 
 def test_unchecked_hash_bytecode_cannot_override_verified_source(installed_candidate):
     _, _, package, _, _ = installed_candidate
     version = package / '_version.py'
     original = version.read_bytes()
+    expected = source_version(package)
+    assert expected != '9.9.9'
     version.write_text('__version__ = "9.9.9"\n')
     cache = Path(py_compile.compile(
         str(version), doraise=True,
@@ -83,7 +100,7 @@ def test_unchecked_hash_bytecode_cannot_override_verified_source(installed_candi
     result, receipts = run_installed_candidate(installed_candidate)
     assert result.returncode == 0, (result.stdout, result.stderr)
     assert receipts[0]['ok'] is True
-    assert receipts[1]['imported_version'] == '0.3.0', receipts
+    assert receipts[1]['imported_version'] == expected, receipts
     assert verifier.snapshot(package) == before
 
 

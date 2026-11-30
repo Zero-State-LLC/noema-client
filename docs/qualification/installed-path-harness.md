@@ -59,8 +59,8 @@ anchor and METADATA file before reading them. The original 13 tests remain
 unchanged. The focused suite now has **20 passing tests**, including an actual
 unchecked-hash cache containing version 9.9.9 with restored wheel-identical
 source, external and internal metadata-directory/file symlinks, clean installed
-candidate and unchanged candidate bytes. The real import reports 0.3.0, never
-the cached 9.9.9. Source package files and published wheels are not changed.
+candidate and unchanged candidate bytes. The real import reports the source version,
+never the cached 9.9.9. Source package files and published wheels are not changed.
 
 A second review on `a8bd950` (finding `4746419061`) showed a distinct gap. A sourceless
 package `noema_client/_version/__init__.pyc` shadows the verified `_version.py`, and the
@@ -74,7 +74,9 @@ such a hook would already have run in the verifier's own interpreter.
 
 Final verifier SHA-256:
 `fc1c8adbefe701aa7a81671e78debfa3048a167b73ad7700f827cc8e74af532d`.
-The focused suite has **24 passing tests**, with all original 13 unchanged. Root reran
+The focused suite has **24 passing tests**, with all original 13 unchanged. The installed
+fixture reads its version from the checked-out source, so the tests stay valid across
+releases (they first hard-coded 0.3.0 and failed CI once main moved to 0.3.1). Root reran
 this exact helper against the already installed physical candidate at **22:47:27Z**:
 exit 0, all 29 package members, version 0.3.0 and all four fail-closed/sandbox booleans
 true. The production comparison at 22:47:28Z again confirmed unchanged public package

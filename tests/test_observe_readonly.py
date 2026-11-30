@@ -375,3 +375,88 @@ def test_schema_failure_preserves_state_without_fallback(serialized_client, code
     assert [body["command"] for body in commands()] == ["OBSERVE"]
     assert commands()[0]["arguments"] == {"observation_schema": "noema.hosted-observation/1"}
     assert not fake.in_world and not ws.in_world
+
+
+@pytest.mark.parametrize("field", ["player_id", "controller_id"])
+def test_repeated_readonly_keeps_auth_ack_constraints(tmp_path, field):
+    from fake_server import FakeNoema, serve_fake
+    from fake_ws import FakeWsServer
+
+    ws = FakeWsServer()
+    original = ws.handle
+
+    def substitute_ack(msg, sock):
+        reply = original(msg, sock)
+        if msg["type"] == "AUTH":
+            reply["body"][field] = "authenticated.other"
+        return reply
+
+    ws.handle = substitute_ack
+    data = payload()
+    data.update(player_id="player.fixture", controller_id="ctrl.fixture")
+    ws._observation = lambda: dict(data)
+    origin, server, _ = serve_fake(FakeNoema())
+    save_credential(
+        StoredCredential(
+            access_token="opaque", server=origin, player_id="player.fixture", controller_id="ctrl.fixture"
+        ),
+        tmp_path,
+    )
+    client = NoemaClient(
+        server=origin,
+        config_home=tmp_path,
+        transport="websocket",
+        ws_connect=ws.connect,
+        world_id="world.one",
+    )
+    before_obs = client.observation = to_observation({"world_name": "previous", "cycle": 99})
+    before_session = vars(client.session).copy()
+    try:
+        for _ in range(2):
+            with pytest.raises(NoemaProtocolError, match=f"{field} mismatch"):
+                client.observe_readonly(require_identity=True)
+            assert client.observation is before_obs
+            assert vars(client.session) == before_session
+        assert ws.connections == 1
+        assert not ws.in_world
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_readonly_without_credential_ids_recovers_after_corrected_response(tmp_path):
+    from fake_server import FakeNoema, serve_fake
+    from fake_ws import FakeWsServer
+
+    ws = FakeWsServer()
+    data = payload()
+    data.update(player_id="player.wrong", controller_id="ctrl.fixture")
+    ws._observation = lambda: dict(data)
+    origin, server, _ = serve_fake(FakeNoema())
+    save_credential(StoredCredential(access_token="opaque", server=origin), tmp_path)
+    client = NoemaClient(
+        server=origin,
+        config_home=tmp_path,
+        transport="websocket",
+        ws_connect=ws.connect,
+        world_id="world.one",
+    )
+    before_session = vars(client.session).copy()
+    try:
+        with pytest.raises(NoemaProtocolError, match="player_id mismatch"):
+            client.observe_readonly(require_identity=True)
+        assert client.observation is None
+        assert vars(client.session) == before_session
+        data["player_id"] = "player.fixture"
+        observed = client.observe_readonly(require_identity=True)
+        assert observed.identity.player_id == "player.fixture"
+        assert client.session.player_id == "player.fixture"
+        assert client.session.controller_id == "ctrl.fixture"
+        assert client.session.transport == "websocket"
+        assert ws.connections == 1
+        assert not ws.in_world
+    finally:
+        client.close()
+        server.shutdown()
+        server.server_close()

@@ -487,8 +487,13 @@ class NoemaClient:
                 raise NoemaAuthError("AUTH_REQUIRED", "strict observation needs existing authorization",
                                      failure=FailureClass.AUTH_REQUIRED)
             gateway = self._require_gateway()
+            # AUTH_ACK belongs to the live socket, not the published observation
+            # session. A rejected observation rolls session fields back without
+            # discarding that socket's authenticated principal constraints.
+            socket = gateway if isinstance(gateway, WebSocketGateway) else None
             if require_identity and any(
-                not (getattr(cred, key, None) or getattr(self.session, key))
+                not (getattr(cred, key, None) or getattr(self.session, key)
+                     or getattr(socket, key, None))
                 for key in ("player_id", "controller_id")
             ):
                 raise NoemaAuthError("AUTH_REQUIRED", "strict observation needs authenticated identity context",
@@ -509,7 +514,8 @@ class NoemaClient:
                 raise identity_error("OBSERVATION_IDENTITY_REQUIRED", "observation identity missing")
             if identity:
                 for key in ("player_id", "controller_id"):
-                    for expected in (getattr(cred, key, None), getattr(self.session, key)):
+                    for expected in (getattr(cred, key, None), getattr(self.session, key),
+                                     getattr(socket, key, None)):
                         if expected is not None and expected != getattr(identity, key):
                             raise identity_error("OBSERVATION_IDENTITY_MISMATCH", f"{key} mismatch")
                 expectations = [("world_id", self.world_id), ("genesis_id", expected_genesis_id)]
@@ -524,6 +530,14 @@ class NoemaClient:
             vars(self.session).update(session_before)
             raise
         self.observation = observed
+        if socket is not None:
+            self.session.transport = "websocket"
+            self.session.seal_sent = bool(self.seal)
+            self.session.resume = "stored" if socket.resume_token else "none"
+            if socket.player_id:
+                self.session.player_id = str(socket.player_id)
+            if socket.controller_id:
+                self.session.controller_id = str(socket.controller_id)
         self.session.cycle = observed.cycle
         self.session.world = identity.world_id if identity else observed.world
         return observed

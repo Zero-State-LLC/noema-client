@@ -59,12 +59,20 @@ version marker is present. Unknown versions, invalid fields and conflicting
 `world`, `self`, or `self_id` aliases fail with `NoemaProtocolError`.
 
 The client compares response identity with every available credential/session
-Player and Controller ID, the selected world and the expected genesis when
-provided. Strict mode needs existing authorization and authenticated Player and
-Controller context. Existing identity is pinned across subsequent read-only
-observations: losing it or changing its scope fails rather than silently
-rebinding. All validation occurs before replacing `client.observation` or
+Player and Controller ID, including the live WebSocket gateway's AUTH_ACK
+principal independently of published session fields, the selected world and the
+expected genesis when provided. Strict mode needs existing authorization and
+authenticated Player and Controller context. Existing identity is pinned across
+subsequent read-only observations: losing it or changing its scope fails rather
+than silently rebinding. All validation occurs before replacing
+`client.observation` or
 publishing session world/cycle. Failed binding/validation restores session fields.
+The live gateway retains its authenticated socket principal separately from that
+rollback. Later read-only calls still validate against those AUTH_ACK IDs, even
+if a credential lacks cached IDs. A corrected observation can recover on the
+same socket. Only after successful validation are socket transport/principal
+fields republished into the session. Observation dictionaries never supply this
+authentication context.
 Errors include `OBSERVATION_IDENTITY_REQUIRED`, `_INVALID`, `_UNSUPPORTED`, and
 `_MISMATCH`, all protocol failures. Authorization failures retain their typed
 authentication failure when supplied by the transport.
@@ -165,3 +173,29 @@ Python files changed in this revision reported **All checks passed!** and
 `git diff --check` passed. Only `client.py`'s read-only send,
 `tests/test_observe_readonly.py` and this document changed in this revision.
 All owned files are frozen again for coordinator integration.
+
+### Socket principal lifetime repair, 2026-11-30
+
+Independent review found that an initial read-only call could lazily authenticate
+a socket, reject its observation and restore old session fields while retaining
+the socket. The next call lost the AUTH_ACK comparison: credential IDs matching
+the observation but conflicting with AUTH_ACK could then be accepted, or a
+credential without cached IDs could remain stuck at `AUTH_REQUIRED` even after
+the response was corrected.
+
+Actual serialized-frame repeated-call tests captured **3 assertion failures in
+2.36s** before production edits. Both Player and Controller mismatch tests lost
+the rejection on the second identical call; the missing-credential-ID recovery
+test failed on the corrected second response. The repair uses the existing live
+`WebSocketGateway` principal as an independent comparison/strict-context source.
+No gateway reset, new trust flag, response-derived authentication or transport
+retry change is introduced. Failed observations still leave the published
+observation and every session field unchanged. Successful recovery republishes
+the authenticated socket's transport/principal metadata only after validation.
+
+All candidate observation tests plus legacy client, action-result, transport
+security, credential expiry/origin and stop-policy suites passed: **163 passed in
+37.57s**. This includes existing socket drop/reconnect and resume coverage. Scoped
+Ruff reported **All checks passed!** and `git diff --check` passed. Full guards,
+handoff and commits remain coordinator-owned. Only `client.py`,
+`tests/test_observe_readonly.py` and this document changed for this repair.

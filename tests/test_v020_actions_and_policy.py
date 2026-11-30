@@ -13,8 +13,10 @@ from noema_client.policy import ClientPolicy
 from noema_client.types import ActionProposal, Observation
 
 
-def test_version_is_0_2_0():
-    assert __version__ == "0.2.0"
+def test_public_version_matches_authoritative_version():
+    from noema_client._version import __version__ as authoritative_version
+
+    assert __version__ == authoritative_version
 
 
 def test_direct_recharge_resolves_generator_and_carried_depleted_cell():

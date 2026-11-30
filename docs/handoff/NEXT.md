@@ -1,4 +1,13 @@
-# NEXT: authenticated readonly observation candidate
+# NEXT: SDK 0.3.0 published, inactive installation gated
+
+## Current publication receipt (2026-11-30 21:45Z)
+
+- Publication explicitly approved at `2026-11-30T21:42:09.781Z`. Official release `v0.3.0` published at `21:43:11Z`, exact SDK source `9a8ba2818407082376ebeee7156318972cc7bfe9`. Workflow **46519675021** succeeded, including **331 tests passed in 40.53s**.
+- Public wheel and sdist downloaded without installation. Registry sizes/hashes, wheel RECORD and all 29 package members match qualified source. Isolated public-wheel metadata, CLI/user-agent and readonly API import pass. Exact public artifact hashes, evidence and boundaries: [published-0.3.0.md](../qualification/published-0.3.0.md). Earlier local artifact hashes below are historical, not registry artifacts.
+- Orin source prerequisites normally merged in PR #314 as `4103fef9e27aacd22be866435d712fc6ab71b5cc`, all 13 post-merge CI jobs passed. No production installation, service restart, private migration, activation or fleet widening occurred. Live dashboard remains unchanged by publication.
+- **Next decision:** separately approve reversible isolated inactive m03 installation. Preserve the existing production SDK 0.2.0 environment and private state. Bounded live entrypoint, trusted hardware/private authenticated preflight, installation rollback/default verification and explicit canary activation remain later gates. No enrollment, new Player, live world commands, maintenance-role changes or activation are authorized by this publication. Rollout parent `Zero-State-LLC/Noema-Orin#310` remains open.
+
+## Historical pre-publication qualification
 
 ## Current SDK release qualification (2026-11-30 20:11Z)
 

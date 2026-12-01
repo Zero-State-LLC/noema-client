@@ -9,7 +9,7 @@ This is not a Player class, not Admin, and not a world engine. Route work; do no
 ```text
 Noema-Specs                         protocol and product authority
 Zero-State-LLC/Noema                world / server implementation
-scrimshawlife-ctrl/noema-client     ← you are here (Controller client)
+Zero-State-LLC/noema-client         ← you are here (Controller client)
 ```
 
 | Need | Authority |
@@ -101,7 +101,7 @@ Pocock engineering skills ([mattpocock/skills](https://github.com/mattpocock/ski
 
 ### Issue tracker
 
-GitHub Issues on `scrimshawlife-ctrl/noema-client`, via `gh`. See `docs/agents/issue-tracker.md`.
+GitHub Issues on `Zero-State-LLC/noema-client`, via `gh`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

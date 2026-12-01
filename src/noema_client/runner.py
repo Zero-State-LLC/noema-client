@@ -41,7 +41,21 @@ NON_TRANSIENT_FAILURES = frozenset(
         FailureClass.AUTH_REQUIRED,
         FailureClass.WORLD_PAUSED,
         FailureClass.WORLD_INCIDENT,
+        FailureClass.PLAYER_UNAVAILABLE,
+        FailureClass.WORLD_FORBIDDEN,
         FailureClass.SEAL,
+    }
+)
+
+# Failures caused by transport/store/pacing/key issues, not by an invalid affordance.
+_NO_AVOID_FAILURES = frozenset(
+    {
+        FailureClass.RETRYABLE_TRANSPORT,
+        FailureClass.RATE_LIMITED,
+        FailureClass.STORE_UNAVAILABLE,
+        FailureClass.SETTLEMENT_RESYNC,
+        FailureClass.COMMAND_RECEIPT_MISSING,
+        FailureClass.IDEMPOTENCY_CONFLICT,
     }
 )
 
@@ -113,11 +127,14 @@ class Runner:
         adapter: Adapter,
         policy: ClientPolicy | None = None,
         aliases: dict[str, str] | None = None,
+        *,
+        auto_enter: bool = True,
     ) -> None:
         self.gateway = gateway  # CommandTransport: HTTP or WebSocket
         self.adapter = adapter
         self.policy = policy or ClientPolicy()
         self.aliases = dict(aliases or {})
+        self.auto_enter = auto_enter
         self.breaker = CircuitBreaker(self.policy.max_consecutive_failures)
         self.observation: Observation | None = None
         self.memory: list[dict[str, Any]] = []
@@ -168,16 +185,16 @@ class Runner:
         self.avoid[fingerprint] = signature
 
     def _refresh_observation(self) -> None:
-        """Re-LOOK once so a stale affordance is not retried against old state."""
+        """Re-OBSERVE once (attention-free) so a stale affordance is not retried against old state."""
         try:
-            look = self.gateway.send_command("LOOK", {})
+            obs = self.gateway.send_command("OBSERVE", {})
         except Exception:  # noqa: BLE001 - a failed refresh must not mask the rejection
             return
-        if look.ok and look.observation:
+        if obs.ok and obs.observation:
             self.ingest(
-                look.observation,
-                consequence=(look.observation or {}).get("consequence"),
-                world_status=look.world_status,
+                obs.observation,
+                consequence=(obs.observation or {}).get("consequence"),
+                world_status=obs.world_status,
             )
 
     def turn(self) -> TurnResult:
@@ -206,8 +223,32 @@ class Runner:
                 self.breaker.trip("WORLD_INCIDENT")
                 return TurnResult(ok=False, stopped=True, failure=FailureClass.WORLD_INCIDENT, proposal=proposal)
         result = self.gateway.send_command(validated.command, validated.arguments)
+        err_code = str((result.error or {}).get("code") or "").upper()
+        if (
+            not result.ok
+            and self.auto_enter
+            and validated.command != "ENTER_WORLD"
+            and err_code == "NOT_IN_WORLD"
+        ):
+            entered = self.gateway.send_command("ENTER_WORLD", {})
+            if entered.ok:
+                if entered.observation:
+                    self.ingest(
+                        entered.observation,
+                        consequence=(entered.observation or {}).get("consequence"),
+                        world_status=entered.world_status,
+                    )
+                else:
+                    self._refresh_observation()
+                result = self.gateway.send_command(validated.command, validated.arguments)
+            else:
+                result = entered
         if result.failure == FailureClass.AUTH_REQUIRED and self.policy.stop_on_auth_failure:
             self.breaker.trip("auth_failure")
+        elif result.failure in {FailureClass.PLAYER_UNAVAILABLE, FailureClass.WORLD_FORBIDDEN}:
+            code = str((result.error or {}).get("code") or result.failure.value)
+            self.last_stop_detail = code
+            self.breaker.trip(code)
         elif result.failure == FailureClass.WORLD_INCIDENT:
             if not self._resume_if_active():
                 self.breaker.trip("WORLD_INCIDENT")
@@ -216,7 +257,10 @@ class Runner:
             self.breaker.record_failure(code)
             self.last_stop_detail = code
             fingerprint = proposal_fingerprint(proposal)
-            if code in DETERMINISTIC_CODES or result.failure not in NON_TRANSIENT_FAILURES:
+            if (
+                (code in DETERMINISTIC_CODES or result.failure not in NON_TRANSIENT_FAILURES)
+                and result.failure not in _NO_AVOID_FAILURES
+            ):
                 self._mark_avoided(proposal)
             # One refresh per fingerprint: the affordance may simply be stale
             # (stock depleted after the observation). Never a retry loop.

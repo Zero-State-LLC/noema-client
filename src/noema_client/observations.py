@@ -17,6 +17,18 @@ def _num(value: Any) -> float | None:
     return float(value) if isinstance(value, (int, float)) else None
 
 
+def _str_list(value: Any) -> list[str]:
+    return [str(x) for x in value] if isinstance(value, list) else []
+
+
+def _list_or_empty(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _dict_or_none(value: Any) -> dict[str, Any] | None:
+    return dict(value) if isinstance(value, dict) else None
+
+
 def to_observation(
     payload: dict[str, Any] | None,
     *,
@@ -74,6 +86,28 @@ def to_observation(
         open_contracts=(list(obs.get("open_contracts") or [])
                         if not identity or isinstance(obs.get("open_contracts"), list) else []),
         unlocked_affordances=list(obs.get("unlocked_affordances") or []),
+        situation=_dict_or_none(obs.get("situation")),
+        pressure=obs.get("pressure") if isinstance(obs.get("pressure"), str) else None,
+        in_world=obs.get("in_world") if isinstance(obs.get("in_world"), bool) else None,
+        play_text=obs.get("play_text") if isinstance(obs.get("play_text"), str) else None,
+        practice_lines=_str_list(obs.get("practice_lines")),
+        inherited_lines=_str_list(obs.get("inherited_lines")),
+        focus_lines=_str_list(obs.get("focus_lines")),
+        lot_lines=_str_list(obs.get("lot_lines")),
+        social_memory_lines=_str_list(obs.get("social_memory_lines")),
+        culture_lines=_str_list(obs.get("culture_lines")),
+        discovery_lines=_str_list(obs.get("discovery_lines")),
+        office_lines=_str_list(obs.get("office_lines")),
+        rumor_lines=_str_list(obs.get("rumor_lines")),
+        board_lines=_str_list(obs.get("board_lines")),
+        shout_lines=_str_list(obs.get("shout_lines")),
+        notice_lines=_str_list(obs.get("notice_lines")),
+        channel_lines=_str_list(obs.get("channel_lines")),
+        trade_notice_lines=_str_list(obs.get("trade_notice_lines")),
+        report_lines=_str_list(obs.get("report_lines")),
+        unclaimed_lines=_str_list(obs.get("unclaimed_lines")),
+        reconstruction_lines=_str_list(obs.get("reconstruction_lines")),
+        contests=_list_or_empty(obs.get("contests")),
     )
 
 
@@ -159,6 +193,28 @@ def prepare_context(
             "shop_listings": obs.shop_listings,
             **contracts,
             "unlocked_affordances": obs.unlocked_affordances,
+            "situation": obs.situation,
+            "pressure": obs.pressure,
+            "in_world": obs.in_world,
+            "play_text": obs.play_text,
+            "practice_lines": obs.practice_lines,
+            "inherited_lines": obs.inherited_lines,
+            "focus_lines": obs.focus_lines,
+            "lot_lines": obs.lot_lines,
+            "social_memory_lines": obs.social_memory_lines,
+            "culture_lines": obs.culture_lines,
+            "discovery_lines": obs.discovery_lines,
+            "office_lines": obs.office_lines,
+            "rumor_lines": obs.rumor_lines,
+            "board_lines": obs.board_lines,
+            "shout_lines": obs.shout_lines,
+            "notice_lines": obs.notice_lines,
+            "channel_lines": obs.channel_lines,
+            "trade_notice_lines": obs.trade_notice_lines,
+            "report_lines": obs.report_lines,
+            "unclaimed_lines": obs.unclaimed_lines,
+            "reconstruction_lines": obs.reconstruction_lines,
+            "contests": obs.contests,
         },
         "world_text": list(obs.world_text),
         "memory": list(memory),

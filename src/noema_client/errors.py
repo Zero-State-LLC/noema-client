@@ -10,16 +10,32 @@ from enum import Enum
 
 class FailureClass(str, Enum):
     RETRYABLE_TRANSPORT = "RETRYABLE_TRANSPORT"
+    RATE_LIMITED = "RATE_LIMITED"
+    STORE_UNAVAILABLE = "STORE_UNAVAILABLE"
     AUTH_REQUIRED = "AUTH_REQUIRED"
     WORLD_NOT_READY = "WORLD_NOT_READY"
     WORLD_PAUSED = "WORLD_PAUSED"
     WORLD_INCIDENT = "WORLD_INCIDENT"
+    PLAYER_UNAVAILABLE = "PLAYER_UNAVAILABLE"
+    WORLD_FORBIDDEN = "WORLD_FORBIDDEN"
     ACTION_REJECTED = "ACTION_REJECTED"
     INVALID_PROPOSAL = "INVALID_PROPOSAL"
     SETTLEMENT_FAILURE = "SETTLEMENT_FAILURE"
     SETTLEMENT_RESYNC = "SETTLEMENT_RESYNC"
+    COMMAND_RECEIPT_MISSING = "COMMAND_RECEIPT_MISSING"
+    IDEMPOTENCY_CONFLICT = "IDEMPOTENCY_CONFLICT"
     PROTOCOL = "PROTOCOL"
     SEAL = "SEAL"
+
+
+_RETRYABLE_FAILURES = frozenset(
+    {
+        FailureClass.RETRYABLE_TRANSPORT,
+        FailureClass.RATE_LIMITED,
+        FailureClass.STORE_UNAVAILABLE,
+        FailureClass.SETTLEMENT_RESYNC,
+    }
+)
 
 
 class NoemaError(Exception):
@@ -72,14 +88,20 @@ def raise_for_failure(failure: FailureClass | None, code: str, message: str) -> 
         FailureClass.AUTH_REQUIRED: NoemaAuthError,
         FailureClass.WORLD_PAUSED: NoemaWorldPaused,
         FailureClass.WORLD_INCIDENT: NoemaWorldIncident,
+        FailureClass.PLAYER_UNAVAILABLE: NoemaActionRejected,
+        FailureClass.WORLD_FORBIDDEN: NoemaActionRejected,
         FailureClass.ACTION_REJECTED: NoemaActionRejected,
         FailureClass.INVALID_PROPOSAL: NoemaActionRejected,
         FailureClass.RETRYABLE_TRANSPORT: NoemaTransportError,
+        FailureClass.RATE_LIMITED: NoemaTransportError,
+        FailureClass.STORE_UNAVAILABLE: NoemaTransportError,
         FailureClass.PROTOCOL: NoemaProtocolError,
         FailureClass.SEAL: NoemaSealError,
         FailureClass.WORLD_NOT_READY: NoemaError,
         FailureClass.SETTLEMENT_FAILURE: NoemaActionRejected,
-        FailureClass.SETTLEMENT_RESYNC: NoemaActionRejected,
+        FailureClass.SETTLEMENT_RESYNC: NoemaTransportError,
+        FailureClass.COMMAND_RECEIPT_MISSING: NoemaActionRejected,
+        FailureClass.IDEMPOTENCY_CONFLICT: NoemaActionRejected,
     }
     cls = mapping.get(failure, NoemaError)
-    raise cls(code, message, retryable=failure == FailureClass.RETRYABLE_TRANSPORT, failure=failure)
+    raise cls(code, message, retryable=failure in _RETRYABLE_FAILURES, failure=failure)

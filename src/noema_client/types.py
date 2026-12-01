@@ -93,6 +93,28 @@ class Observation:
     open_contracts: list[Any] = field(default_factory=list)
     unlocked_affordances: list[Any] = field(default_factory=list)
     identity: ObservationIdentity | None = None
+    situation: dict[str, Any] | None = None
+    pressure: str | None = None
+    in_world: bool | None = None
+    play_text: str | None = None
+    practice_lines: list[str] = field(default_factory=list)
+    inherited_lines: list[str] = field(default_factory=list)
+    focus_lines: list[str] = field(default_factory=list)
+    lot_lines: list[str] = field(default_factory=list)
+    social_memory_lines: list[str] = field(default_factory=list)
+    culture_lines: list[str] = field(default_factory=list)
+    discovery_lines: list[str] = field(default_factory=list)
+    office_lines: list[str] = field(default_factory=list)
+    rumor_lines: list[str] = field(default_factory=list)
+    board_lines: list[str] = field(default_factory=list)
+    shout_lines: list[str] = field(default_factory=list)
+    notice_lines: list[str] = field(default_factory=list)
+    channel_lines: list[str] = field(default_factory=list)
+    trade_notice_lines: list[str] = field(default_factory=list)
+    report_lines: list[str] = field(default_factory=list)
+    unclaimed_lines: list[str] = field(default_factory=list)
+    reconstruction_lines: list[str] = field(default_factory=list)
+    contests: list[Any] = field(default_factory=list)
 
     def __str__(self) -> str:
         loc = (self.location or {}).get("name") or "?"
@@ -136,6 +158,7 @@ class StopReason(str, Enum):
     POLICY_REJECTION = "policy_rejection"
     VALIDATION_REJECTION = "validation_rejection"
     SERVER_REJECTION = "server_rejection"
+    TRANSPORT_ERROR = "transport_error"
     USER_INTERRUPT = "user_interrupt"
 
 
@@ -156,6 +179,7 @@ class PlayReport(list):
         rejected: int = 0,
         elapsed_seconds: float = 0.0,
         detail: str | None = None,
+        opening_entry: CommandResult | None = None,
     ) -> None:
         super().__init__(turns or [])
         self.stop_reason = stop_reason
@@ -164,6 +188,11 @@ class PlayReport(list):
         self.rejected = rejected
         self.elapsed_seconds = elapsed_seconds
         self.detail = detail
+        self.opening_entry = opening_entry
+
+    @property
+    def turns(self) -> list[TurnResult]:
+        return list(self)
 
     @property
     def reason_text(self) -> str:

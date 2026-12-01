@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import os
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -48,6 +49,8 @@ from noema_client.errors import (
     NoemaError,
     NoemaProtocolError,
     NoemaTransportError,
+    NoemaWorldIncident,
+    NoemaWorldPaused,
     raise_for_failure,
 )
 from noema_client.isolated import (
@@ -59,13 +62,13 @@ from noema_client.isolated import (
 from noema_client.identity import identity_error
 from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
-from noema_client.protocol import WebSocketGateway, derive_ws_url
+from noema_client.protocol import WebSocketGateway, derive_ws_url, is_retryable_ws_error
 from noema_client.redaction import collect_secrets
 from noema_client.runner import Runner
 from noema_client.seal import refused_play_flag, resolve_seal
 from noema_client.session import Session
 from noema_client.telemetry import Telemetry
-from noema_client.transport import CommandTransport, HttpGateway, default_http
+from noema_client.transport import CommandTransport, HttpGateway, call_http, classify, default_http
 from noema_client.types import (
     ActionProposal,
     CommandResult,
@@ -146,9 +149,48 @@ def _classify_stop(turn: TurnResult, runner: Runner) -> tuple[StopReason, str | 
         return StopReason.POLICY_REJECTION, code
     if code in {"INVALID_PROPOSAL", "AMBIGUOUS_TARGET"}:
         return StopReason.VALIDATION_REJECTION, code
+    if failure in {FailureClass.PLAYER_UNAVAILABLE, FailureClass.WORLD_FORBIDDEN}:
+        return StopReason.SERVER_REJECTION, code
+    if failure in {
+        FailureClass.RETRYABLE_TRANSPORT,
+        FailureClass.STORE_UNAVAILABLE,
+        FailureClass.RATE_LIMITED,
+        FailureClass.SETTLEMENT_RESYNC,
+        FailureClass.PROTOCOL,
+    }:
+        return StopReason.TRANSPORT_ERROR, code
     if runner.breaker.tripped:
         return StopReason.CIRCUIT_BREAKER, code
     return StopReason.SERVER_REJECTION, code
+
+
+def _classify_exception_stop(exc: BaseException) -> tuple[StopReason, str]:
+    """Classify mid-session exceptions so play() preserves partial turns cleanly."""
+    failure = getattr(exc, "failure", None)
+    code = getattr(exc, "code", None)
+    detail = str(code or str(exc) or type(exc).__name__)
+    if isinstance(exc, NoemaAuthError) or failure == FailureClass.AUTH_REQUIRED:
+        return StopReason.AUTH_FAILURE, detail
+    if isinstance(exc, NoemaWorldPaused) or failure == FailureClass.WORLD_PAUSED:
+        return StopReason.WORLD_PAUSED, detail
+    if isinstance(exc, NoemaWorldIncident) or failure == FailureClass.WORLD_INCIDENT:
+        return StopReason.WORLD_INCIDENT, detail
+    if (
+        isinstance(exc, (NoemaTransportError, NoemaProtocolError, TimeoutError, ConnectionError, OSError))
+        or is_retryable_ws_error(exc)
+        or failure
+        in {
+            FailureClass.RETRYABLE_TRANSPORT,
+            FailureClass.RATE_LIMITED,
+            FailureClass.STORE_UNAVAILABLE,
+            FailureClass.SETTLEMENT_RESYNC,
+            FailureClass.PROTOCOL,
+        }
+    ):
+        return StopReason.TRANSPORT_ERROR, detail
+    if failure == FailureClass.INVALID_PROPOSAL:
+        return StopReason.VALIDATION_REJECTION, detail
+    return StopReason.SERVER_REJECTION, detail
 
 
 class NoemaClient:
@@ -627,6 +669,7 @@ class NoemaClient:
         cooldown: float | None = None,
         adapter: Any | None = None,
         enter: bool = True,
+        stop_event: threading.Event | None = None,
     ) -> PlayReport:
         """Run one bounded autonomous session and report why it stopped.
 
@@ -642,6 +685,7 @@ class NoemaClient:
             adapter or FirstValidAffordanceAdapter(),
             self.policy,
             aliases=load_aliases(self.config_home),
+            auto_enter=enter,
         )
         if max_actions is None and duration is None:
             action_bound: int | None = self.policy.max_actions
@@ -650,6 +694,7 @@ class NoemaClient:
         pause = cooldown if cooldown is not None else self.policy.cooldown_seconds
 
         turns: list[TurnResult] = []
+        opening_entry: CommandResult | None = None
         attempted = succeeded = rejected = 0
         stop: StopReason | None = None
         detail: str | None = None
@@ -658,36 +703,85 @@ class NoemaClient:
         def elapsed() -> float:
             return time.monotonic() - start
 
+        def interrupted() -> bool:
+            return stop_event is not None and stop_event.is_set()
+
         try:
-            if enter:
-                turns.append(self.act(ActionProposal(action="ENTER_WORLD")))
-            self.observe()
-            runner.observation = self.observation
-            while True:
-                if action_bound is not None and attempted >= action_bound:
-                    stop = StopReason.ACTION_BOUND
-                    break
-                if duration is not None and elapsed() >= duration:
-                    stop = StopReason.DURATION_ELAPSED
-                    break
-                if attempted and pause > 0:
-                    time.sleep(pause)
+            if interrupted():
+                stop = StopReason.USER_INTERRUPT
+            else:
+                if enter:
+                    opening_entry = self.act(ActionProposal(action="ENTER_WORLD"))
+                    if not opening_entry.ok and opening_entry.failure in {
+                        FailureClass.AUTH_REQUIRED,
+                        FailureClass.WORLD_PAUSED,
+                        FailureClass.WORLD_INCIDENT,
+                        FailureClass.PLAYER_UNAVAILABLE,
+                        FailureClass.WORLD_FORBIDDEN,
+                    }:
+                        err = opening_entry.error or {}
+                        raise_for_failure(
+                            opening_entry.failure,
+                            str(err.get("code") or opening_entry.failure.value),
+                            str(err.get("message") or "enter failed"),
+                        )
+                self.observe()
+                runner.observation = self.observation
+                while True:
+                    if interrupted():
+                        stop = StopReason.USER_INTERRUPT
+                        break
+                    if action_bound is not None and attempted >= action_bound:
+                        stop = StopReason.ACTION_BOUND
+                        break
                     if duration is not None and elapsed() >= duration:
                         stop = StopReason.DURATION_ELAPSED
                         break
-                turn = runner.turn()
-                turns.append(turn)
-                attempted += 1
-                self.observation = runner.observation
-                if turn.ok:
-                    succeeded += 1
-                else:
-                    rejected += 1
-                if turn.stopped:
-                    stop, detail = _classify_stop(turn, runner)
-                    break
+                    if attempted and pause > 0:
+                        if stop_event is not None:
+                            if stop_event.wait(pause):
+                                stop = StopReason.USER_INTERRUPT
+                                break
+                        else:
+                            time.sleep(pause)
+                        if duration is not None and elapsed() >= duration:
+                            stop = StopReason.DURATION_ELAPSED
+                            break
+                    turn = runner.turn()
+                    turns.append(turn)
+                    attempted += 1
+                    self.observation = runner.observation
+                    if turn.ok:
+                        succeeded += 1
+                    else:
+                        rejected += 1
+                    if turn.stopped:
+                        stop, detail = _classify_stop(turn, runner)
+                        break
         except KeyboardInterrupt:
             stop = StopReason.USER_INTERRUPT
+        except Exception as exc:
+            if (
+                isinstance(
+                    exc,
+                    (
+                        NoemaAuthError,
+                        NoemaWorldPaused,
+                        NoemaWorldIncident,
+                        NoemaTransportError,
+                        NoemaProtocolError,
+                        NoemaActionRejected,
+                        NoemaError,
+                        TimeoutError,
+                        ConnectionError,
+                        OSError,
+                    ),
+                )
+                or is_retryable_ws_error(exc)
+            ):
+                stop, detail = _classify_exception_stop(exc)
+            else:
+                raise
         return PlayReport(
             turns,
             stop_reason=stop,
@@ -696,6 +790,7 @@ class NoemaClient:
             rejected=rejected,
             elapsed_seconds=elapsed(),
             detail=detail,
+            opening_entry=opening_entry,
         )
 
     def status(self) -> dict[str, Any]:
@@ -763,7 +858,158 @@ class NoemaClient:
         report["attention_note"] = "WAIT restores attention; cap ~8. Default play skips WAIT when MOVE/INSPECT exist."
         return report
 
-    def disconnect(self, *, forget: bool = False) -> None:
+    def _require_auth_credential(self) -> StoredCredential:
+        cred = self._credential or load_credential(self.config_home)
+        if not cred or not cred.access_token:
+            raise NoemaAuthError(
+                "AUTH_REQUIRED",
+                "not connected",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        if not _same_origin(self.server, cred.server):
+            raise NoemaAuthError(
+                "CREDENTIAL_ORIGIN_MISMATCH",
+                "stored credential origin differs from selected server; run noema connect --force to enroll afresh",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        state = credential_state(cred.access_token)
+        if state in {"expired", "invalid"}:
+            raise NoemaAuthError(
+                "NOT_AUTHORIZED",
+                f"stored credential is {state}; run noema connect",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        self._credential = cred
+        return cred
+
+    def _auth_request(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any] | None = None,
+        cred: StoredCredential,
+    ) -> dict[str, Any]:
+        url = f"{self.server}{path}"
+        try:
+            payload = call_http(self._http, method, url, body, cred.access_token)
+        except TimeoutError as exc:
+            raise NoemaTransportError(
+                "AUTH_TRANSPORT_FAILED",
+                f"{path} timed out",
+                retryable=True,
+                failure=FailureClass.RETRYABLE_TRANSPORT,
+            ) from exc
+        except OSError as exc:
+            raise NoemaTransportError(
+                "AUTH_TRANSPORT_FAILED",
+                f"{path} could not reach the server ({type(exc).__name__})",
+                retryable=True,
+                failure=FailureClass.RETRYABLE_TRANSPORT,
+            ) from exc
+        if not isinstance(payload, dict):
+            raise NoemaProtocolError(
+                "PROTOCOL_ERROR",
+                f"unexpected response from {path}",
+                failure=FailureClass.PROTOCOL,
+            )
+        http_status = payload.get("_http_status")
+        status_code = int(http_status) if http_status is not None else None
+        err = payload.get("error")
+        if (status_code is not None and status_code >= 400) or payload.get("ok") is False or isinstance(err, dict):
+            failure = classify(payload, status_code)
+            err_dict = err if isinstance(err, dict) else {}
+            code = str(err_dict.get("code") or ("HTTP_ERROR" if status_code else "AUTH_REQUEST_FAILED"))
+            message = str(err_dict.get("message") or (err if isinstance(err, str) else "") or f"{path} failed")
+            raise_for_failure(failure, code, message)
+            raise NoemaError(code, message, failure=failure)
+        return payload
+
+    def me(self) -> dict[str, Any]:
+        """Inspect the currently authenticated server principal (`GET /v1/me`)."""
+        cred = self._require_auth_credential()
+        payload = self._auth_request("GET", "/v1/me", cred=cred)
+        principal = payload.get("principal")
+        result = dict(principal) if isinstance(principal, dict) else dict(payload)
+        if result.get("player_id"):
+            self.session.player_id = str(result["player_id"])
+        if result.get("controller_id"):
+            self.session.controller_id = str(result["controller_id"])
+        self.telemetry.record(event="me")
+        return result
+
+    def rotate_token(self) -> StoredCredential:
+        """Rotate the active agent controller token (`POST /v1/auth/controller/rotate`)."""
+        cred = self._require_auth_credential()
+        payload = self._auth_request("POST", "/v1/auth/controller/rotate", body={}, cred=cred)
+        new_token = payload.get("access_token")
+        if not isinstance(new_token, str) or not new_token.strip():
+            raise NoemaAuthError(
+                "ROTATE_FAILED",
+                "token rotation response did not include access_token",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        self.telemetry.remember_secret(new_token)
+        updated = StoredCredential(
+            access_token=new_token,
+            player_id=str(payload.get("player_id") or cred.player_id or "") or None,
+            controller_id=str(payload.get("controller_id") or cred.controller_id or "") or None,
+            controller_type=str(payload.get("controller_type") or cred.controller_type or "agent"),
+            server=cred.server,
+            world_id=cred.world_id,
+            protocol=cred.protocol,
+            resume_token=None,
+        )
+        save_credential(updated, self.config_home)
+        self._credential = updated
+        self.session.resume = "none"
+        if updated.player_id:
+            self.session.player_id = updated.player_id
+        if updated.controller_id:
+            self.session.controller_id = updated.controller_id
+        prev_gw = self._gateway
+        if isinstance(prev_gw, (HttpGateway, WebSocketGateway)):
+            prev_seq = getattr(prev_gw, "_action_seq", 0)
+            self._gateway = None
+            try:
+                prev_gw.close()
+            except Exception:
+                pass
+            self._bind_gateway(updated)
+            if self._gateway is not None and hasattr(self._gateway, "_action_seq"):
+                setattr(self._gateway, "_action_seq", prev_seq)
+        self.telemetry.record(event="rotate_token", rotated=bool(payload.get("rotated", True)))
+        return updated
+
+    def revoke_token(self, *, controller_id: str | None = None, clear_local: bool = True) -> dict[str, Any]:
+        """Revoke the active controller credential server-side (`POST /v1/auth/controller/revoke`)."""
+        cred = self._require_auth_credential()
+        target_id = controller_id or cred.controller_id or self.session.controller_id
+        body = {"controller_id": target_id} if target_id else {}
+        payload = self._auth_request("POST", "/v1/auth/controller/revoke", body=body, cred=cred)
+        revoked = bool(payload.get("revoked", True))
+        revoked_id = payload.get("controller_id") or target_id
+        self_controller = target_id is None or cred.controller_id is None or target_id == cred.controller_id
+        if clear_local and revoked and self_controller:
+            gw = self._gateway
+            self._gateway = None
+            if gw is not None:
+                try:
+                    gw.close()
+                except Exception:
+                    pass
+            self.session.connected = False
+            clear_credential(self.config_home)
+            self._credential = None
+            self.session.resume = "none"
+        self.telemetry.record(event="revoke_token", revoked=revoked, clear_local=clear_local)
+        return {"revoked": revoked, "controller_id": revoked_id}
+
+    def disconnect(self, *, forget: bool = False, revoke_remote: bool = False) -> None:
+        if revoke_remote:
+            cred = self._credential or load_credential(self.config_home)
+            if cred and cred.access_token and _same_origin(self.server, cred.server):
+                self.revoke_token(clear_local=forget)
         self.session.connected = False
         gw = self._gateway
         self._gateway = None
@@ -776,7 +1022,7 @@ class NoemaClient:
             clear_credential(self.config_home)
             self._credential = None
             self.session.resume = "none"
-        self.telemetry.record(event="disconnect", forget=forget)
+        self.telemetry.record(event="disconnect", forget=forget, revoke_remote=revoke_remote)
 
     def close(self) -> None:
         self.disconnect(forget=False)

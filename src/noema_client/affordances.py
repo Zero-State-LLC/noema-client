@@ -77,6 +77,58 @@ ARGUMENT_KEYS = (
     "monument_class",
     "title",
     "inscription",
+    "convert_mode",
+    "swap_id",
+    "residue_id",
+    "governance_rule",
+    "rule_decision",
+    "agent_id",
+    "display_name",
+    "name",
+    "profile",
+    "authority_profile",
+    "role",
+    "reason",
+    "surface",
+    "as_claim",
+    "parent_claim_id",
+    "signal",
+    "asset",
+    "room_id",
+    "candidate_id",
+    "defender_id",
+    "expires_cycle",
+    "contract_kind",
+    "target_condition",
+    "reward_resource",
+    "reward_amount",
+    "prefer_refined",
+    "object_set",
+    "office_precedence",
+    "requires_track",
+    "duration_cycles",
+    "charter",
+    "initial_members",
+    "attractor_id",
+    "seed_stream_id",
+    "expected_status",
+    "replace",
+    "notice",
+    "supersedes_reconstruction_id",
+    "recipient_id",
+    "text",
+    "exit_id",
+)
+
+# Operations where `reason` is a structured action parameter, not unavailable-copy prose.
+_REASON_OPERATIONS = frozenset(
+    {
+        "LEAVE_WORLD",
+        "TRADE",
+        "ORG_MEMBER_REMOVE",
+        "ORG_EMERGENCY_ACTIVATE",
+        "AGREEMENT_TERMINATE",
+    }
 )
 
 
@@ -90,6 +142,9 @@ def arguments_from_affordance(row: dict[str, Any]) -> dict[str, Any]:
         if value is None:
             continue
         out[key] = value
+    op = str(row.get("operation") or row.get("action") or "").upper()
+    if "reason" in out and (row.get("available") is False or (op and op not in _REASON_OPERATIONS)):
+        out.pop("reason", None)
     if "agreement_reason" in out and "reason" not in out:
         out["reason"] = out["agreement_reason"]
     if "subject_id" in out and "subject_entity_id" not in out:

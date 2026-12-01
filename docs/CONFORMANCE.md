@@ -4,7 +4,7 @@ Do not put tokens in this file.
 
 | Field | Value |
 |---|---|
-| client | scrimshawlife-ctrl/noema-client (this repo) |
+| client | Zero-State-LLC/noema-client (this repo) |
 | Specs authority | Zero-State-LLC/Noema-Specs `672b780` RFC-0116 / OFFICIAL-AGENT-CLIENT.md |
 | Server reference | Zero-State-LLC/Noema origin/main at bootstrap |
 | Protocol | agent-protocol/v1 |

@@ -1,6 +1,6 @@
 """Deterministic in-process NOEMA fixture. Not Perihelion.
 
-Provenance: written for scrimshawlife-ctrl/noema-client tests.
+Provenance: written for Zero-State-LLC/noema-client tests.
 """
 
 from __future__ import annotations
@@ -18,6 +18,9 @@ class FakeNoema:
         self.pending: dict[str, dict[str, Any]] = {}
         self.approved: dict[str, dict[str, Any]] = {}
         self.tokens: dict[str, dict[str, Any]] = {}
+        self.revoked_tokens: set[str] = set()
+        self.revoked_controllers: set[str] = set()
+        self.rotate_count = 0
         self.commands: list[dict[str, Any]] = []
         self.world_status = "ACTIVE"
         self.in_world = False
@@ -45,18 +48,54 @@ class FakeNoema:
             "sequence": self.sequence,
             "player_id": "player.fixture",
             "world_status": self.world_status,
+            "situation": {"place": "Grid Anchor", "strain": "low"} if self.in_world else None,
+            "pressure": "steady",
             "location": {
                 "room_id": "room.anchor",
                 "name": "Grid Anchor",
+                "description": "A quiet relay deck.",
+                "condition": "steady",
+                "traces": ["boot trace"],
                 "exits": [{"direction": "east", "to_room_id": "room.east"}],
                 "entities": [{"entity_id": "entity.way-lamp", "label": "way-lamp", "entity_type": "PROP"}],
             },
+            "budgets": {"attention": 8, "actions_remaining": 1},
+            "play_text": "You stand at Grid Anchor.",
             "available_actions": ["LOOK", "WAIT", "OBSERVE", "MOVE", "INSPECT", "ENTER_WORLD"],
             "affordances": [
                 {"action": "LOOK", "available": True},
                 {"action": "WAIT", "available": True},
                 {"action": "MOVE", "cmd": "move east", "target_id": "east", "available": True},
             ],
+            "messages": [],
+            "trades": [],
+            "organizations": [],
+            "players_here": [],
+            "services": [],
+            "inventory": [],
+            "equipment": [],
+            "material_lots": [],
+            "shop_listings": [],
+            "open_contracts": [],
+            "unlocked_affordances": [],
+            "practice_lines": [],
+            "inherited_lines": [],
+            "focus_lines": [],
+            "lot_lines": [],
+            "social_memory_lines": [],
+            "culture_lines": [],
+            "discovery_lines": [],
+            "office_lines": [],
+            "rumor_lines": [],
+            "board_lines": [],
+            "shout_lines": [],
+            "notice_lines": [],
+            "channel_lines": [],
+            "trade_notice_lines": [],
+            "report_lines": [],
+            "unclaimed_lines": [],
+            "reconstruction_lines": [],
+            "contests": [],
             "consequence": "You look around." if self.in_world else None,
             "in_world": self.in_world,
         }
@@ -112,11 +151,75 @@ class FakeNoema:
             if code in self.pending:
                 return 200, {"status": "authorization_pending", "interval": 0}
             return 400, {"status": "expired"}
+        if method == "GET" and path == "/v1/me":
+            auth = headers.get("Authorization") or headers.get("authorization") or ""
+            if not auth.startswith("Bearer "):
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "missing bearer"}}
+            tok = auth[7:].strip()
+            rec = self.tokens.get(tok) or {"player_id": "player.fixture", "controller_id": "ctrl.fixture"}
+            ctrl_id = str(rec.get("controller_id") or "ctrl.fixture")
+            if tok in self.revoked_tokens or ctrl_id in self.revoked_controllers:
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "controller revoked"}}
+            return 200, {
+                "principal": {
+                    "kind": "agent_player",
+                    "player_id": rec.get("player_id", "player.fixture"),
+                    "agent_id": f"agent.{str(rec.get('player_id', 'player.fixture')).removeprefix('player.')}",
+                    "controller_id": ctrl_id,
+                    "controller_type": "agent",
+                    "scopes": ["play", "observe", "act"],
+                    "protocol_version": "1",
+                    "authentication_context": "controller_token",
+                }
+            }
+        if method == "POST" and path == "/v1/auth/controller/rotate":
+            auth = headers.get("Authorization") or headers.get("authorization") or ""
+            if not auth.startswith("Bearer "):
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "missing bearer"}}
+            tok = auth[7:].strip()
+            rec = self.tokens.get(tok) or {"player_id": "player.fixture", "controller_id": "ctrl.fixture"}
+            ctrl_id = str(rec.get("controller_id") or "ctrl.fixture")
+            if tok in self.revoked_tokens or ctrl_id in self.revoked_controllers:
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "controller revoked"}}
+            self.revoked_tokens.add(tok)
+            self.rotate_count += 1
+            new_tok = f"tok.fixture-rotated-{self.rotate_count}"
+            next_rec = {
+                "access_token": new_tok,
+                "player_id": rec.get("player_id", "player.fixture"),
+                "controller_id": ctrl_id,
+                "agent_id": f"agent.{str(rec.get('player_id', 'player.fixture')).removeprefix('player.')}",
+                "controller_type": "agent",
+                "scopes": ["play", "observe", "act"],
+                "expires_in": 3600,
+                "token_type": "bearer",
+                "rotated": True,
+            }
+            self.tokens[new_tok] = next_rec
+            return 200, next_rec
+        if method == "POST" and path == "/v1/auth/controller/revoke":
+            auth = headers.get("Authorization") or headers.get("authorization") or ""
+            if not auth.startswith("Bearer "):
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "missing bearer"}}
+            tok = auth[7:].strip()
+            rec = self.tokens.get(tok) or {"player_id": "player.fixture", "controller_id": "ctrl.fixture"}
+            ctrl_id = str(rec.get("controller_id") or "ctrl.fixture")
+            req_ctrl = str(body.get("controller_id") or ctrl_id)
+            if req_ctrl != ctrl_id:
+                return 403, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "cannot revoke another Controller"}}
+            self.revoked_tokens.add(tok)
+            self.revoked_controllers.add(ctrl_id)
+            return 200, {"revoked": True, "controller_id": ctrl_id}
         if method == "POST" and path in {"/v1/command", "/v1/operator/test-world/command"}:
             isolated = path.endswith("/test-world/command")
             auth = headers.get("Authorization") or headers.get("authorization") or ""
             if not auth.startswith("Bearer "):
                 return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "missing bearer"}}
+            tok = auth[7:].strip()
+            rec = self.tokens.get(tok)
+            ctrl_id = str(rec.get("controller_id")) if rec and rec.get("controller_id") else None
+            if tok in self.revoked_tokens or (ctrl_id and ctrl_id in self.revoked_controllers):
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "controller revoked"}}
             if isolated:
                 admin = headers.get("X-Noema-Admin-Token") or headers.get("x-noema-admin-token") or ""
                 if admin.count(".") != 2 or not admin:

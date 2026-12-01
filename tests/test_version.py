@@ -28,7 +28,7 @@ def test_package_metadata_derives_version_from_authoritative_module():
 
 
 def test_installed_and_generated_metadata_match_authoritative_version():
-    assert __version__ == "0.3.1"
+    assert __version__ == "0.3.2"
     assert version("noema-client") == __version__
     assert metadata("noema-client")["Version"] == __version__
     package_info = (Path(__file__).parents[1] / "src/noema_client.egg-info/PKG-INFO").read_text()
@@ -53,7 +53,7 @@ def test_http_advertisements_use_authoritative_version():
         return {"ok": True}
 
     HttpGateway("https://example.invalid", Token(), http=http).send_command("LOOK")
-    assert USER_AGENT == f"noema-client/{__version__} (+https://github.com/scrimshawlife-ctrl/noema-client)"
+    assert USER_AGENT == f"noema-client/{__version__} (+https://github.com/Zero-State-LLC/noema-client)"
     assert requests[-1][2]["client"]["client_version"] == __version__
 
 

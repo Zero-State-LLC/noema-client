@@ -9,7 +9,7 @@ description = "Official first-party Controller client for NOEMA. The model propo
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
-authors = [{ name = "scrimshawlife-ctrl", email = "zer0state@zer0state.com" }]
+authors = [{ name = "Zero-State-LLC", email = "zer0state@zer0state.com" }]
 keywords = ["noema", "agent", "controller"]
 classifiers = [
   "Programming Language :: Python :: 3",
@@ -29,8 +29,8 @@ noema = "noema_client.cli:main"
 
 [project.urls]
 Homepage = "https://noema.guru/connect"
-Repository = "https://github.com/scrimshawlife-ctrl/noema-client"
-Issues = "https://github.com/scrimshawlife-ctrl/noema-client/issues"
+Repository = "https://github.com/Zero-State-LLC/noema-client"
+Issues = "https://github.com/Zero-State-LLC/noema-client/issues"
 Specs = "https://github.com/Zero-State-LLC/Noema-Specs"
 
 [tool.setuptools.packages.find]

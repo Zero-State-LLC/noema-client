@@ -15,18 +15,41 @@ from urllib.parse import urlparse, urlunparse
 
 from noema_client._version import __version__
 from noema_client.errors import FailureClass, NoemaProtocolError
-from noema_client.transport import classify, payload_is_resync
+from noema_client.transport import (
+    classify,
+    extract_retry_after_ms,
+    payload_is_resync,
+    retry_delay_seconds,
+    should_advance_action_sequence,
+)
 from noema_client.types import CommandResult
 
 
 def _classify_response(payload: dict[str, Any], status: int | None) -> FailureClass | None:
-    """WebSocket errors need no HTTP status to identify terminal auth failure."""
-    error = payload.get("error")
-    if isinstance(error, dict) and str(error.get("code") or "").upper() in {
-        "NOT_AUTHORIZED", "AUTH_REQUIRED", "TOKEN_EXPIRED", "TOKEN_REVOKED",
-    }:
-        return FailureClass.AUTH_REQUIRED
+    """WebSocket errors need no HTTP status to identify terminal auth or store failure."""
     return classify(payload, status)
+
+
+def _ws_exception_types() -> tuple[type[BaseException], ...]:
+    try:
+        from websockets.exceptions import ConnectionClosed, WebSocketException
+
+        return (ConnectionClosed, WebSocketException)
+    except ImportError:
+        return ()
+
+
+def is_retryable_ws_error(exc: BaseException) -> bool:
+    """Return True for socket/WebSocket transport disconnects without requiring websockets."""
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    ws_types = _ws_exception_types()
+    if ws_types and isinstance(exc, ws_types):
+        return True
+    for cls in type(exc).__mro__:
+        if cls.__name__ in {"ConnectionClosed", "ConnectionClosedOK", "ConnectionClosedError", "WebSocketException"}:
+            return True
+    return False
 
 
 def derive_ws_url(endpoint: str) -> str:
@@ -48,11 +71,25 @@ def _rid() -> str:
     return f"req.{uuid.uuid4().hex[:12]}"
 
 
-def _sync_connect(url: str) -> Any:
+def _sync_connect(
+    url: str,
+    *,
+    ping_interval: float | None = 20,
+    ping_timeout: float | None = 20,
+) -> Any:
     try:
         from websockets.sync.client import connect
 
-        return connect(url, open_timeout=15, close_timeout=5)
+        try:
+            return connect(
+                url,
+                open_timeout=15,
+                close_timeout=5,
+                ping_interval=ping_interval,
+                ping_timeout=ping_timeout,
+            )
+        except TypeError:
+            return connect(url, open_timeout=15, close_timeout=5)
     except ImportError as exc:
         raise NoemaProtocolError(
             "WS_UNAVAILABLE",
@@ -73,7 +110,9 @@ class WebSocketGateway:
         runtime: str = "noema-client",
         client_version: str = __version__,
         resume_token: str | None = None,
-        connect_factory: Callable[[str], Any] | None = None,
+        connect_factory: Callable[..., Any] | None = None,
+        ping_interval: float | None = 20,
+        ping_timeout: float | None = 20,
     ) -> None:
         self.ws_url = ws_url
         self._tokens = token_provider
@@ -87,8 +126,11 @@ class WebSocketGateway:
         self.resumed = False
         self._ws = None
         self._seq = 0
+        self._action_seq = 0
         self._epoch = uuid.uuid4().hex[:8]
         self._factory = connect_factory
+        self.ping_interval = ping_interval
+        self.ping_timeout = ping_timeout
 
     def available(self) -> bool:
         if self._factory is not None:
@@ -102,8 +144,19 @@ class WebSocketGateway:
 
     def _open(self) -> Any:
         if self._factory is not None:
-            return self._factory(self.ws_url)
-        return _sync_connect(self.ws_url)
+            try:
+                return self._factory(
+                    self.ws_url,
+                    ping_interval=self.ping_interval,
+                    ping_timeout=self.ping_timeout,
+                )
+            except TypeError:
+                return self._factory(self.ws_url)
+        return _sync_connect(
+            self.ws_url,
+            ping_interval=self.ping_interval,
+            ping_timeout=self.ping_timeout,
+        )
 
     def _rpc(self, frame: dict[str, Any]) -> dict[str, Any]:
         if self._ws is None:
@@ -198,13 +251,13 @@ class WebSocketGateway:
         key = idempotency_key or f"idem.{self._epoch}.{self._seq:06d}"
         req_id = request_id or _rid()
         self._seq += 1
-        action_seq = getattr(self, "_action_seq", 0)
-        self._action_seq = action_seq + 1
+        action_seq = getattr(self, "_action_seq", 0) + 1
         typ = "OBSERVE" if verb == "OBSERVE" else "ACT"
         body: dict[str, Any] = {
             "command": verb,
             "arguments": arguments or {},
             "action": {"verb": verb, "parameters": arguments or {}},
+            "client_action_sequence": action_seq,
             "client": {
                 "type": "agent",
                 "runtime": self.runtime,
@@ -218,28 +271,51 @@ class WebSocketGateway:
             "request_id": req_id,
             "idempotency_key": key,
             "schema_version": "agent-action/1.0",
+            "client_action_sequence": action_seq,
             "body": body,
         }
         last_exc: Exception | None = None
         payload: dict[str, Any] = {}
         attempts = max(1, retries + 1)
-        resync_left = 1
+        resync_left = 1 if retries > 0 else 0
         for attempt in range(attempts):
             try:
                 payload = self._rpc(frame)
-                if payload_is_resync(payload) and resync_left > 0:
+                if payload_is_resync(payload) and resync_left > 0 and attempt + 1 < attempts:
                     resync_left -= 1
-                    time.sleep(0.05)
+                    time.sleep(retry_delay_seconds(attempt))
+                    continue
+                preview = self._result(payload, key, req_id)
+                if (
+                    not preview.ok
+                    and preview.failure in {FailureClass.RATE_LIMITED, FailureClass.STORE_UNAVAILABLE}
+                    and attempt + 1 < attempts
+                ):
+                    time.sleep(
+                        retry_delay_seconds(
+                            attempt,
+                            retry_after_ms=extract_retry_after_ms(payload),
+                        )
+                    )
                     continue
                 # A server authorization denial is terminal, not a socket
                 # failure. Do not reauthenticate or reconnect with the same
                 # credential. Transport exceptions below retain their retries.
                 last_exc = None
                 break
-            except (NoemaProtocolError, TimeoutError, ConnectionError, OSError) as exc:
+            except Exception as exc:
+                if not isinstance(exc, NoemaProtocolError) and not is_retryable_ws_error(exc):
+                    raise
+                payload = {}
                 last_exc = exc
+                if isinstance(exc, NoemaProtocolError) and exc.failure in {
+                    FailureClass.AUTH_REQUIRED,
+                    FailureClass.SEAL,
+                }:
+                    break
                 if attempt + 1 >= attempts:
                     break
+                time.sleep(retry_delay_seconds(attempt))
                 try:
                     self._reconnect()
                 except Exception as reconnect_exc:
@@ -261,7 +337,10 @@ class WebSocketGateway:
                 idempotency_key=key,
                 request_id=req_id,
             )
-        return self._result(payload, key, req_id)
+        result = self._result(payload, key, req_id)
+        if should_advance_action_sequence(result):
+            self._action_seq = action_seq
+        return result
 
     def _result(self, payload: dict[str, Any], key: str, req_id: str) -> CommandResult:
         kind = str(payload.get("type") or "")

@@ -165,20 +165,21 @@ def test_recovered_affordance_becomes_eligible_again():
 
 
 def test_stale_affordance_is_refreshed_at_most_once():
-    """A rejected affordance may simply be stale; refresh once, never loop."""
+    """A rejected affordance may simply be stale; refresh once via free OBSERVE, never loop."""
     gw = HarvestAlwaysRejects()
     runner = _runner(gw)
     runner.turn()
-    looks = [c for c in gw.commands if c[0] == "LOOK"]
-    assert len(looks) == 1, "exactly one bounded refresh after the rejection"
+    refreshes = [c for c in gw.commands if c[0] == "OBSERVE"]
+    assert len(refreshes) == 1, "exactly one bounded refresh after the rejection"
+    assert [c for c in gw.commands if c[0] == "LOOK"] == [], "refresh must use free OBSERVE, not LOOK"
     runner.avoid.clear()  # force the same choice again
     runner.turn()
-    looks = [c for c in gw.commands if c[0] == "LOOK"]
-    assert len(looks) == 1, "the same fingerprint must not buy a second refresh"
+    refreshes = [c for c in gw.commands if c[0] == "OBSERVE"]
+    assert len(refreshes) == 1, "the same fingerprint must not buy a second refresh"
 
 
 class AlwaysRejects(HarvestAlwaysRejects):
-    """A world where nothing at all succeeds, including the refresh LOOK."""
+    """A world where nothing at all succeeds, including the refresh OBSERVE."""
 
     def send_command(self, command: str, arguments=None, **kwargs) -> CommandResult:
         self.commands.append((command.upper(), dict(arguments or {})))
@@ -231,7 +232,7 @@ def test_auth_failure_is_never_treated_as_a_stale_affordance():
     turn = runner.turn()
     assert turn.stopped is True
     assert runner.breaker.reason == "auth_failure"
-    assert [c for c in gw.commands if c[0] == "LOOK"] == [], "auth failure must not trigger a refresh"
+    assert [c for c in gw.commands if c[0] in {"OBSERVE", "LOOK"}] == [], "auth failure must not trigger a refresh"
 
 
 def test_fingerprint_distinguishes_targets_and_operations():

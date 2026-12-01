@@ -12,7 +12,7 @@ The model proposes. The client constrains and transports. NOEMA decides.
 ## Hermes skill installation (separate from client installation)
 
 The wheel/pipx install provides the client CLI, not Hermes skill discovery.
-From a reviewed full source checkout of `scrimshawlife-ctrl/noema-client`, with
+From a reviewed full source checkout of `Zero-State-LLC/noema-client`, with
 Python 3.11+ available, run:
 
 ```bash

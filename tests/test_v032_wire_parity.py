@@ -95,13 +95,23 @@ def test_http_client_action_sequence_top_level_and_only_advances_on_dispatch(mon
     assert sent[6]["client_action_sequence"] == 3
 
 
+def _make_connection_closed_error() -> Exception:
+    try:
+        from websockets.exceptions import ConnectionClosedError
+        from websockets.frames import Close
+
+        return ConnectionClosedError(Close(1006, "gone"), None)
+    except ModuleNotFoundError:
+        class ConnectionClosedError(Exception):
+            __module__ = "websockets.exceptions"
+
+        return ConnectionClosedError("gone")
+
+
 def test_ws_client_action_sequence_top_level_keepalive_and_connection_closed(monkeypatch):
     monkeypatch.setattr("noema_client.protocol.time.sleep", lambda _s: None)
     connect_calls: list[dict[str, Any]] = []
     sent_frames: list[dict[str, Any]] = []
-
-    from websockets.exceptions import ConnectionClosedError
-    from websockets.frames import Close
 
     class FakeWs:
         def __init__(self, fail_first_act: bool) -> None:
@@ -125,7 +135,7 @@ def test_ws_client_action_sequence_top_level_keepalive_and_connection_closed(mon
                 sent_frames.append(frame)
                 if self.fail_first_act:
                     self.fail_first_act = False
-                    raise ConnectionClosedError(Close(1006, "gone"), None)
+                    raise _make_connection_closed_error()
                 self._queue.append(json.dumps({"protocol": "agent-protocol/v1", "type": "ACT_RESULT", "request_id": req_id, "body": {"ok": True, "observation": {"cycle": 2, "sequence": 9}}}))
 
         def recv(self) -> str:
@@ -165,10 +175,16 @@ def test_ws_client_action_sequence_top_level_keepalive_and_connection_closed(mon
 
 
 def test_is_retryable_ws_error_handles_websockets_and_duck_typed_connection_closed():
-    from websockets.exceptions import ConnectionClosedOK
-    from websockets.frames import Close
+    try:
+        from websockets.exceptions import ConnectionClosedOK
+        from websockets.frames import Close
 
-    assert is_retryable_ws_error(ConnectionClosedOK(Close(1000, "bye"), None)) is True
+        assert is_retryable_ws_error(ConnectionClosedOK(Close(1000, "bye"), None)) is True
+    except ModuleNotFoundError:
+        class ConnectionClosedOK(Exception):
+            __module__ = "websockets.exceptions"
+
+        assert is_retryable_ws_error(ConnectionClosedOK("bye")) is True
 
     class ConnectionClosed(Exception):
         pass

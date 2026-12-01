@@ -61,6 +61,10 @@ class NoemaProtocolError(NoemaError):
     pass
 
 
+class ObservationIdentityError(NoemaProtocolError):
+    """Typed failure for missing, malformed, unsupported, or conflicting observation identity."""
+
+
 class NoemaWorldPaused(NoemaError):
     pass
 

@@ -55,6 +55,9 @@ class ObservationIdentity:
     revision: int | None = None
 
 
+AuthenticatedIdentity = ObservationIdentity
+
+
 @dataclass
 class Observation:
     world: str | None = None

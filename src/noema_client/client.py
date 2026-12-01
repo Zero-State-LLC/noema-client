@@ -549,7 +549,13 @@ class NoemaClient:
                 message = str(err.get("message") or "observe failed")
                 raise_for_failure(result.failure, code, message)
                 raise NoemaError(code, message)
-            observed = to_observation(result.observation, world_status=result.world_status)
+            raw_obs = result.observation
+            if raw_obs is None and isinstance(result.raw, dict):
+                container = result.raw.get("body") if isinstance(result.raw.get("body"), dict) else result.raw
+                candidate = container.get("observation")
+                if candidate is not None and not isinstance(candidate, dict):
+                    raw_obs = candidate
+            observed = to_observation(raw_obs, world_status=result.world_status)
             identity = observed.identity
             previous = self.observation.identity if self.observation else None
             if identity is None and (require_identity or expected_genesis_id is not None or previous):

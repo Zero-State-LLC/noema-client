@@ -88,3 +88,61 @@ def test_revision_and_consistent_aliases_are_preserved():
     assert obs.identity.revision == 4
     assert obs.raw == data
     assert prepare_context(obs, [], ClientPolicy())["canonical"]["revision"] == 4
+
+
+def test_authenticated_identity_and_typed_error_exports():
+    from noema_client import (
+        AuthenticatedIdentity,
+        NoemaError,
+        ObservationIdentity,
+        ObservationIdentityError,
+    )
+
+    assert AuthenticatedIdentity is ObservationIdentity
+    assert issubclass(ObservationIdentityError, NoemaProtocolError)
+    assert issubclass(ObservationIdentityError, NoemaError)
+
+    obs = to_observation(payload(revision=0))
+    assert isinstance(obs.identity, AuthenticatedIdentity)
+    assert obs.identity.revision == 0
+
+    bad_schema = payload()
+    bad_schema["identity_schema"] = "noema.observation-identity/99"
+    with pytest.raises(ObservationIdentityError) as exc_info:
+        to_observation(bad_schema)
+    assert exc_info.value.code == "OBSERVATION_IDENTITY_UNSUPPORTED"
+
+
+@pytest.mark.parametrize("alias", ["world", "self", "self_id"])
+def test_all_conflicting_identity_aliases_raise_typed_error(alias):
+    from noema_client import ObservationIdentityError
+
+    with pytest.raises(ObservationIdentityError) as exc_info:
+        to_observation(payload(**{alias: "conflicting.value"}))
+    assert exc_info.value.code == "OBSERVATION_IDENTITY_MISMATCH"
+
+
+@pytest.mark.parametrize("bad_revision", [True, False, -1, None, "4", 1.5])
+def test_invalid_revision_rejected_with_typed_error(bad_revision):
+    from noema_client import ObservationIdentityError
+
+    with pytest.raises(ObservationIdentityError) as exc_info:
+        to_observation(payload(revision=bad_revision))
+    assert exc_info.value.code == "OBSERVATION_IDENTITY_INVALID"
+
+
+def test_legacy_boolean_snapshot_coordinates_not_coerced_to_int():
+    obs = to_observation(
+        {"world_name": "Legacy", "cycle": True, "sequence": False, "signaling_quality": True}
+    )
+    assert obs.identity is None
+    assert obs.cycle is None
+    assert obs.sequence is None
+    assert obs.signaling_quality is None
+
+
+@pytest.mark.parametrize("bad_payload", [["not", "a", "dict"], "plain string", 42])
+def test_non_dict_observation_payload_raises_protocol_error(bad_payload):
+    with pytest.raises(NoemaProtocolError) as exc_info:
+        to_observation(bad_payload)  # type: ignore[arg-type]
+    assert exc_info.value.code == "PROTOCOL_MISMATCH"

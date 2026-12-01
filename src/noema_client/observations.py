@@ -8,13 +8,14 @@ from __future__ import annotations
 from typing import Any
 
 from noema_client.affordances import parse_affordances
+from noema_client.errors import FailureClass, NoemaProtocolError
 from noema_client.identity import parse_identity
 from noema_client.policy import ClientPolicy
 from noema_client.types import Observation
 
 
 def _num(value: Any) -> float | None:
-    return float(value) if isinstance(value, (int, float)) else None
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
 def _str_list(value: Any) -> list[str]:
@@ -35,6 +36,12 @@ def to_observation(
     last_consequence: Any = None,
     world_status: str | None = None,
 ) -> Observation:
+    if payload is not None and not isinstance(payload, dict):
+        raise NoemaProtocolError(
+            "PROTOCOL_MISMATCH",
+            "observation payload must be an object",
+            failure=FailureClass.PROTOCOL,
+        )
     obs = payload or {}
     identity = parse_identity(obs)
     location = obs.get("location") if isinstance(obs.get("location"), dict) else None
@@ -51,8 +58,8 @@ def to_observation(
     return Observation(
         identity=identity,
         world=obs.get("world_name") or obs.get("world"),
-        cycle=obs.get("cycle") if isinstance(obs.get("cycle"), int) else None,
-        sequence=obs.get("sequence") if isinstance(obs.get("sequence"), int) else None,
+        cycle=obs.get("cycle") if type(obs.get("cycle")) is int else None,
+        sequence=obs.get("sequence") if type(obs.get("sequence")) is int else None,
         self_id=obs.get("player_id"),
         location=location,
         resources=obs.get("budgets") if isinstance(obs.get("budgets"), dict) else None,

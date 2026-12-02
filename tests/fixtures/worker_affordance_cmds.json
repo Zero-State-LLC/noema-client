@@ -92,6 +92,7 @@
     "focus ${spec.id}",
     "form agreement ${typeCmd} with ${handle}",
     "fulfill ${listing.listing_id}",
+    "fulfill ${swap.swap_id}",
     "investigate ${top.residue_id}",
     "invite ${handle} to ${org.org_id} role=member",
     "join ${org.org_id}",

@@ -142,6 +142,18 @@ client.close()
 
 Pass `auto_enter=False` to match CLI `--no-enter`.
 
+### Read-only observation (`observe_readonly`)
+
+Read-only monitors, probes, and observers should use `client.observe_readonly(require_identity=True, ...)` instead of default `client.observe()`:
+
+```python
+obs = client.observe_readonly(require_identity=True, expected_genesis_id="genesis.expected")
+```
+
+- **Why not `observe()`?** Default `observe()` automatically submits `ENTER_WORLD` when the server replies `NOT_IN_WORLD`. Use `observe_readonly()` for any non-mutating observer or monitor so missing membership is surfaced rather than repaired.
+- **Client-side convention:** `observe_readonly()` is a client-side convention — it sends a single-attempt `OBSERVE` (`retries=0`), never sends `ENTER_WORLD`, and never mutates on the standard player surface. The Worker does not enforce a separate wire-level read-only flag.
+- **Isolated operator route caveat:** On the isolated operator route (`NOEMA_ENV=test` / signed admin token against an isolated test world), `OBSERVE` may bootstrap an empty test world.
+
 `--server` / `NOEMA_SERVER` override the origin.
 
 `--transport auto` uses WebSocket HELLO/AUTH/ACT when `noema-client[ws]` is installed and discovery advertises websocket, then HTTP fallback. Isolated worlds stay on HTTP. Resume tokens are stored in `credential.json` (0600) and never printed.
@@ -154,7 +166,7 @@ export NOEMA_ADMIN_TOKEN="<signed admin jwt>"   # never the raw operator secret;
 noema --isolated --world-id test.hosted-canonical.client-proof observe
 ```
 
-`--isolated` is not a live-seal bypass. It requires an admitted `test.hosted-canonical.*` world id and a signed admin JWT in `NOEMA_ADMIN_TOKEN`. The client does not mint Admin sessions and does not write Admin material to `credential.json`.
+`--isolated` is not a live-seal bypass. It requires an admitted `test.hosted-canonical.*` world id and a signed admin JWT in `NOEMA_ADMIN_TOKEN`. The client does not mint Admin sessions and does not write Admin material to `credential.json`. Note that on the isolated operator route (`NOEMA_ENV=test` / signed admin token on an isolated test world), `OBSERVE` may bootstrap an empty test world.
 
 ## Security
 

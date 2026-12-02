@@ -1,20 +1,22 @@
 name: worker-contract-drift
 
-# The suite checks this client against tests/fixtures/worker_affordance_cmds.json.
-# Nothing checked that fixture against the Worker, so a command added or renamed
-# in Noema would drift silently while CI stayed green.
-#
-# Trigger shape mirrors Noema's pin-currency monitor: a scheduled drift watch,
-# plus a narrow pull_request trigger that only fires when the pinned contract or
-# the parser that consumes it changes. A normal PR is not failed because another
-# repository moved.
+# The suite checks this client against tests/fixtures/worker_affordance_cmds.json
+# and tests/fixtures/wire-contract.json. This workflow verifies both fixtures
+# against a pinned Zero-State-LLC/Noema commit (not moving `main` HEAD) so PRs
+# and scheduled runs catch fixture drift deterministically without breaking when
+# Noema advances ahead of an intentional contract pin bump.
 on:
   pull_request:
     paths:
       - "tests/fixtures/worker_affordance_cmds.json"
+      - "tests/fixtures/wire-contract.json"
+      - "tests/test_wire_contract_parity.py"
       - "src/noema_client/aliases.py"
       - "src/noema_client/actions.py"
+      - "src/noema_client/affordances.py"
+      - "src/noema_client/observations.py"
       - "scripts/check_worker_contract.py"
+      - ".github/workflows/worker-contract-drift.yml"
   schedule:
     - cron: "23 7 * * *"
   workflow_dispatch:
@@ -26,6 +28,10 @@ concurrency:
   group: worker-contract-drift
   cancel-in-progress: true
 
+env:
+  # Pinned Zero-State-LLC/Noema commit (Noema#1039, live Worker e04d4b0c-ec60-4d13-bc8a-7303b2898f04).
+  PINNED_WORKER_COMMIT: "dcbaf80e4d0c0ba6fbc5469f8160f34f5f5ae796"
+
 jobs:
   contract:
     runs-on: ubuntu-latest
@@ -34,16 +40,26 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check out Noema
-        # Public repo, no token needed. Blobless keeps it small; only
-        # workers/noema/src/actions.ts is read.
+      - name: Check out Noema at pinned commit
+        # Public repo, no token needed. Blobless fetch of the exact pinned commit
+        # so checks remain reproducible after Noema advances past the pin.
         run: |
           set -euo pipefail
-          git clone --quiet --filter=blob:none --depth 1 \
-            https://github.com/Zero-State-LLC/Noema.git "${RUNNER_TEMP}/noema"
-          echo "Noema at $(git -C "${RUNNER_TEMP}/noema" rev-parse --short HEAD)"
+          git init --quiet "${RUNNER_TEMP}/noema"
+          git -C "${RUNNER_TEMP}/noema" remote add origin https://github.com/Zero-State-LLC/Noema.git
+          git -C "${RUNNER_TEMP}/noema" fetch --quiet --depth 1 --filter=blob:none origin "${PINNED_WORKER_COMMIT}"
+          git -C "${RUNNER_TEMP}/noema" checkout --quiet --detach FETCH_HEAD
+          echo "Noema pinned at $(git -C "${RUNNER_TEMP}/noema" rev-parse HEAD)"
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Compare the pinned Worker commands against the Worker
-        run: python scripts/check_worker_contract.py --noema "${RUNNER_TEMP}/noema"
+      - name: Compare pinned Worker affordances and wire-contract against pinned Noema commit
+        run: |
+          python scripts/check_worker_contract.py \
+            --noema "${RUNNER_TEMP}/noema" \
+            --fixture tests/fixtures/worker_affordance_cmds.json \
+            --wire-contract tests/fixtures/wire-contract.json
+      - name: Run client wire-contract parity tests
+        run: |
+          python -m pip install -e ".[dev]"
+          python -m pytest -q tests/test_wire_contract_parity.py

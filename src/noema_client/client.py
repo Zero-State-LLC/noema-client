@@ -35,6 +35,7 @@ from noema_client.config import (
     StoredCredential,
     clear_credential,
     config_dir,
+    credential_path,
     load_aliases,
     load_credential,
     load_server,
@@ -363,11 +364,13 @@ class NoemaClient:
         if not resume_token:
             return
         self.telemetry.remember_secret(resume_token)
+        already_stored = cred.resume_token == resume_token and credential_path(self.config_home).is_file()
         cred.resume_token = resume_token
         self.session.resume = "stored"
-        save_credential(cred, self.config_home)
+        if not already_stored:
+            save_credential(cred, self.config_home)
 
-    def _bind_gateway(self, cred: StoredCredential) -> None:
+    def _bind_gateway(self, cred: StoredCredential, *, persist_resume: bool = True) -> None:
         if not _same_origin(self.server, cred.server):
             raise NoemaAuthError(
                 "CREDENTIAL_ORIGIN_MISMATCH",
@@ -416,16 +419,21 @@ class NoemaClient:
             if ws.available():
                 try:
                     ws.connect_session()
+                    if ws.resume_token:
+                        self.telemetry.remember_secret(ws.resume_token)
                     self._gateway = ws
                     self.session.transport = "websocket"
-                    self.session.resume = "stored" if ws.resume_token else "none"
-                    self._persist_resume(cred, ws.resume_token)
+                    self.session.resume = (
+                        "stored" if (cred.resume_token or (ws.resume_token and persist_resume)) else "none"
+                    )
                     self.telemetry.record(event="transport", transport="websocket", resumed=ws.resumed)
                     self.session.seal_sent = bool(self.seal)
                     if ws.player_id:
                         self.session.player_id = str(ws.player_id)
                     if ws.controller_id:
                         self.session.controller_id = str(ws.controller_id)
+                    if persist_resume:
+                        self._persist_resume(cred, ws.resume_token)
                     return
                 except Exception:
                     if chosen == "websocket":
@@ -438,7 +446,7 @@ class NoemaClient:
         self.session.seal_sent = bool(self.seal)
         self.session.resume = "stored" if cred.resume_token else "none"
 
-    def _require_gateway(self) -> CommandTransport:
+    def _require_gateway(self, *, persist_resume: bool = True) -> CommandTransport:
         if self._gateway is None:
             cred = self._credential or load_credential(self.config_home)
             if not cred:
@@ -453,7 +461,7 @@ class NoemaClient:
             self._credential = cred
             if self.discovery is None:
                 self.discover()
-            self._bind_gateway(cred)
+            self._bind_gateway(cred, persist_resume=persist_resume)
         assert self._gateway is not None
         return self._gateway
 
@@ -492,7 +500,9 @@ class NoemaClient:
     def observe(self) -> Observation:
         """Observe compatibly, automatically ENTER_WORLD on missing membership.
 
-        Persistence-sensitive callers should use observe_readonly instead.
+        Read-only monitors, probes, and persistence-sensitive observers should
+        use observe_readonly() instead so missing membership never triggers
+        ENTER_WORLD.
         """
         result = self._require_gateway().send_command("OBSERVE", {})
         if not result.ok:
@@ -511,9 +521,21 @@ class NoemaClient:
     ) -> Observation:
         """Issue only OBSERVE, validating server scope before publishing state.
 
+        Recommended entry point for read-only monitors, probes, and observers
+        so default ``observe()`` is not accidentally used (``observe()``
+        auto-submits ``ENTER_WORLD`` on ``NOT_IN_WORLD``).
+
+        Read-only behavior is a client-side convention: this method sends a
+        single-attempt ``OBSERVE`` (``retries=0``), never sends ``ENTER_WORLD``,
+        never enrolls, and never mutates on the standard player surface. The
+        Worker does not enforce a separate wire-level read-only flag. On the
+        isolated operator route (``NOEMA_ENV=test`` / signed admin token on an
+        isolated test world), ``OBSERVE`` may bootstrap an empty test world.
+
         Identity syntax is not authentication. Strict mode additionally needs an
         existing credential or authenticated session with Player/Controller IDs.
-        No enrollment, membership repair, or mutating command is attempted.
+        Failed bind or validation leaves published state and the local
+        credential file unchanged.
         """
         session_before = vars(self.session).copy()
         try:
@@ -528,7 +550,7 @@ class NoemaClient:
             if require_identity and not cred and not self.session.connected:
                 raise NoemaAuthError("AUTH_REQUIRED", "strict observation needs existing authorization",
                                      failure=FailureClass.AUTH_REQUIRED)
-            gateway = self._require_gateway()
+            gateway = self._require_gateway(persist_resume=False)
             # AUTH_ACK belongs to the live socket, not the published observation
             # session. A rejected observation rolls session fields back without
             # discarding that socket's authenticated principal constraints.
@@ -581,7 +603,10 @@ class NoemaClient:
         if socket is not None:
             self.session.transport = "websocket"
             self.session.seal_sent = bool(self.seal)
-            self.session.resume = "stored" if socket.resume_token else "none"
+            if cred is not None and socket.resume_token and not os.environ.get("NOEMA_TOKEN"):
+                self._persist_resume(cred, socket.resume_token)
+            else:
+                self.session.resume = "stored" if (cred and cred.resume_token) else "none"
             if socket.player_id:
                 self.session.player_id = str(socket.player_id)
             if socket.controller_id:

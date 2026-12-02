@@ -10,6 +10,9 @@ observation / hosted-identity field emitted by the Worker is preserved by
 from __future__ import annotations
 
 import json
+import re
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -213,3 +216,92 @@ def test_wire_observation_open_contracts_absence_vs_explicit_empty():
     empty_ctx = prepare_context(to_observation(empty_payload), [], ClientPolicy())["canonical"]
     assert empty_ctx["open_contracts"] == []
     assert empty_ctx["open_contracts_observed"] is True
+
+
+def test_worker_contract_drift_workflow_pins_commit_and_covers_wire_contract():
+    repo_root = Path(__file__).resolve().parents[1]
+    workflow_path = repo_root / ".github" / "workflows" / "worker-contract-drift.yml"
+    text = workflow_path.read_text(encoding="utf-8")
+
+    # Trigger paths must cover wire-contract.json and test_wire_contract_parity.py.
+    paths_match = re.search(r"pull_request:\s*\n\s*paths:\s*\n((?:\s*-\s*.*\n)+)", text)
+    assert paths_match is not None, "worker-contract-drift.yml missing pull_request.paths filter"
+    paths_block = paths_match.group(1)
+    assert "tests/fixtures/wire-contract.json" in paths_block
+    assert "tests/test_wire_contract_parity.py" in paths_block
+    assert "tests/fixtures/worker_affordance_cmds.json" in paths_block
+
+    # Job steps must compare wire-contract.json and run test_wire_contract_parity.py.
+    steps_index = text.index("steps:")
+    steps_block = text[steps_index:]
+    assert "tests/fixtures/wire-contract.json" in steps_block
+    assert "tests/test_wire_contract_parity.py" in steps_block
+
+    # Workflow must pin a 40-char Worker commit SHA, never moving `main` HEAD.
+    pin_match = re.search(r'PINNED_WORKER_COMMIT:\s*"?([0-9a-f]{40})"?', text)
+    assert pin_match is not None, "worker-contract-drift.yml must pin a 40-char Worker commit SHA"
+    assert 'origin "${PINNED_WORKER_COMMIT}"' in steps_block
+    assert "git clone" not in steps_block
+    assert "origin/main" not in steps_block
+
+
+def test_check_worker_contract_script_verifies_wire_contract_and_detects_drift(tmp_path):
+    repo_root = Path(__file__).resolve().parents[1]
+    script_path = repo_root / "scripts" / "check_worker_contract.py"
+    cmds_fixture = repo_root / "tests" / "fixtures" / "worker_affordance_cmds.json"
+    wire_fixture = repo_root / "tests" / "fixtures" / "wire-contract.json"
+
+    cmds_doc = json.loads(cmds_fixture.read_text(encoding="utf-8"))
+    templates = [c["template"] for c in cmds_doc["parsed"]] + list(cmds_doc["structured_only"])
+
+    fake_noema = tmp_path / "noema"
+    actions_ts = fake_noema / "workers" / "noema" / "src" / "actions.ts"
+    actions_ts.parent.mkdir(parents=True, exist_ok=True)
+    actions_ts.write_text(
+        "\n".join(f"  {{ cmd: `{tpl}` }}," for tpl in templates) + "\n",
+        encoding="utf-8",
+    )
+
+    worker_wire = fake_noema / "workers" / "noema" / "test" / "fixtures" / "wire-contract.json"
+    worker_wire.parent.mkdir(parents=True, exist_ok=True)
+    worker_wire.write_text(wire_fixture.read_text(encoding="utf-8"), encoding="utf-8")
+
+    ok_proc = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--noema",
+            str(fake_noema),
+            "--fixture",
+            str(cmds_fixture),
+            "--wire-contract",
+            str(wire_fixture),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stdout + ok_proc.stderr
+
+    # Introduce wire-contract drift and confirm the script exits non-zero.
+    drifted = json.loads(wire_fixture.read_text(encoding="utf-8"))
+    drifted["observation_top_level_keys"].append("unexpected_new_worker_field")
+    worker_wire.write_text(json.dumps(drifted, indent=2) + "\n", encoding="utf-8")
+
+    drift_proc = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--noema",
+            str(fake_noema),
+            "--fixture",
+            str(cmds_fixture),
+            "--wire-contract",
+            str(wire_fixture),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert drift_proc.returncode == 1
+    assert "unexpected_new_worker_field" in drift_proc.stdout

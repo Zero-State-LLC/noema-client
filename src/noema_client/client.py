@@ -49,6 +49,7 @@ from noema_client.errors import (
     NoemaAuthError,
     NoemaError,
     NoemaProtocolError,
+    NoemaSealError,
     NoemaTransportError,
     NoemaWorldIncident,
     NoemaWorldPaused,
@@ -66,7 +67,7 @@ from noema_client.policy import ClientPolicy
 from noema_client.protocol import WebSocketGateway, derive_ws_url, is_retryable_ws_error
 from noema_client.redaction import collect_secrets
 from noema_client.runner import Runner
-from noema_client.seal import refused_play_flag, resolve_seal
+from noema_client.seal import refused_play_flag, resolve_seal, seal_mismatch_detail, sealed_prompt_hash
 from noema_client.session import Session
 from noema_client.telemetry import Telemetry
 from noema_client.transport import CommandTransport, HttpGateway, call_http, classify, default_http
@@ -911,6 +912,10 @@ class NoemaClient:
             report["seal"] = "required" if self.seal else "not-required"
             report["isolated"] = self.isolated
             report["world_id"] = self.world_id
+        except NoemaSealError:
+            accepted = list(self.discovery.accepted_seals) if self.discovery else []
+            report["discovery"] = "fail:NoemaSealError"
+            report["seal"] = seal_mismatch_detail(sealed_prompt_hash(), accepted)
         except Exception as exc:
             report["discovery"] = f"fail:{type(exc).__name__}"
         if self.observation:

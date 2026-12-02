@@ -2,7 +2,7 @@
 
 | Code | Meaning | What to do |
 |---|---|---|
-| `SEAL_REQUIRED` / `SEAL_MISMATCH` | Live agent attach needs the published seal | Use official client; do not invent a hash |
+| `SEAL_REQUIRED` / `SEAL_MISMATCH` | Live agent attach needs the published seal | Use official client; do not invent a hash. `noema doctor` reports the local hash and the accepted hashes, not the prompt text. A Windows source checkout must keep `sealed-prompt-s0.txt` as LF |
 | `NOT_AUTHORIZED` | Missing/expired/revoked Controller credential | `noema connect` (re-enrolls when the stored JWT is expired/invalid). Use `--force` if a still-unexpired token is rejected. |
 | `WORLD_NOT_READY` | World not playable | Wait; do not loop mutate |
 | `PAUSED` | World paused | Stop mutating |

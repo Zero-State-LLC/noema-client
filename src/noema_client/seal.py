@@ -25,6 +25,31 @@ def sealed_prompt_hash() -> str:
     return PUBLISHED_LIVE_HASH
 
 
+def _is_seal_hash(value: str) -> bool:
+    prefix, sep, digest = value.partition(":")
+    if sep != ":" or prefix != "sha256" or len(digest) != 64:
+        return False
+    return all(char in "0123456789abcdefABCDEF" for char in digest)
+
+
+def seal_mismatch_detail(local: str, accepted: list[str]) -> str:
+    """Explain a seal mismatch with hashes only.
+
+    Hashing stays on the raw prompt bytes. This text is for doctor output
+    and must not include the prompt itself. Non-hash catalog values are
+    counted and withheld.
+    """
+    local_text = local if _is_seal_hash(local) else "unavailable"
+    shown = [item for item in accepted if _is_seal_hash(item)]
+    if shown:
+        accepted_text = ",".join(shown)
+    elif accepted:
+        accepted_text = f"{len(accepted)} non-hash value(s) withheld"
+    else:
+        accepted_text = "none"
+    return f"mismatch local {local_text} accepted {accepted_text}"
+
+
 def refused_play_flag(namespace: object) -> str | None:
     for name in FORBIDDEN_FLAG_NAMES:
         if getattr(namespace, name, None):

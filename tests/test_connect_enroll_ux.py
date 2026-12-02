@@ -253,11 +253,72 @@ def test_cli_email_unconfigured_keeps_short_code_and_hides_secrets(tmp_path: Pat
         assert EMAIL_UNCONFIGURED in out
         assert "7KMP-41QZ" in out
         assert "Approve this agent" in out
+        assert "Controller: ctrl.device.fixture (check this matches the approval page)" in out
+        assert out.index("7KMP-41QZ") < out.index("ctrl.device.fixture")
         assert ANNOUNCE_APPROVED in out
         assert "Waiting for approval" in out
         _assert_no_secrets(out)
     finally:
         httpd.shutdown()
+
+
+def test_cli_omits_controller_line_when_start_has_no_id(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def http(method, url, body, token, headers=None):
+        if "well-known" in url:
+            return _discovery_ok(method, url, body, token, headers)
+        if url.endswith("/v1/auth/device"):
+            return {
+                "device_code": "dev.secret-must-not-print",
+                "user_code": "ABCD-1234",
+                "interval": 0,
+                "expires_in": 30,
+            }
+        if url.endswith("/v1/auth/device/token"):
+            return {"status": "approved", "access_token": "tok.fixture-secret"}
+        raise AssertionError(f"unexpected url {url}")
+
+    monkeypatch.setattr("noema_client.client.default_http", http)
+    rc = main(
+        [
+            "--server",
+            "https://example.invalid",
+            "--config-dir",
+            str(tmp_path),
+            "--transport",
+            "http",
+            "connect",
+            "--no-enter",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "ABCD-1234" in out
+    assert "check this matches the approval page" not in out
+    assert "Controller: agent" in out
+    _assert_no_secrets(out)
+
+
+def test_announce_includes_controller_id_from_device_start() -> None:
+    announced: list[str] = []
+
+    def http(method, url, body, token, headers=None):
+        return {
+            "device_code": "dev.secret-must-not-print",
+            "user_code": "ABCD-1234",
+            "verification_uri": "https://noema.example/connect",
+            "controller_id": "ctrl.device.example",
+            "interval": 0,
+            "expires_in": 1,
+        }
+
+    meta = DeviceEnrollment("https://noema.example", http=http, announce=announced.append).start()
+    assert meta["controller_id"] == "ctrl.device.example"
+    assert announced == [
+        "Approve ABCD-1234 at https://noema.example/connect?code=ABCD-1234\ncontroller ctrl.device.example"
+    ]
+    _assert_no_secrets("\n".join(announced))
 
 
 def test_poll_heartbeats_and_distinct_terminals() -> None:

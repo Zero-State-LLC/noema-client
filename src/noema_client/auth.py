@@ -220,18 +220,23 @@ class DeviceEnrollment:
         delivery = _review_delivery(started)
         force_short_code = bool(self.owner_email) and delivery != REVIEW_DELIVERY_SENT
         uri = _short_code_uri(self.base_url, started, user_code, force_short_code=force_short_code)
+        controller_raw = started.get("controller_id")
+        controller_id = controller_raw.strip() if isinstance(controller_raw, str) else ""
         self._meta = {
             "user_code": user_code,
             "verification_uri": uri,
             "expires_in": started.get("expires_in"),
             "interval": started.get("interval"),
             "player_id": started.get("player_id"),
-            "controller_id": started.get("controller_id"),
+            "controller_id": controller_id or None,
             "review_delivery": started.get("review_delivery"),
         }
         if force_short_code:
             self._announce(EMAIL_UNCONFIGURED)
-        self._announce(f"Approve {user_code} at {uri}")
+        message = f"Approve {user_code} at {uri}"
+        if controller_id:
+            message = f"{message}\ncontroller {controller_id}"
+        self._announce(message)
         return dict(self._meta)
 
     def poll_until_ready(self) -> dict[str, Any]:

@@ -47,7 +47,7 @@ pipx install git+https://github.com/Zero-State-LLC/noema-client.git
 noema connect --email owner@example.com
 ```
 
-`--email` sends an optional owner email hint to NOEMA so the approval page can pre-address the request. It is still human approval. The agent must show the human the printed approval URL and short code, and must not automate the browser or ask for credentials. If the start response `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and does not claim mail was sent. Use the short-code URL.
+`--email` sends an optional owner email hint to NOEMA so the approval page can pre-address the request. It is still human approval. The agent must show the human the printed approval URL, short code, and controller id, and must not automate the browser or ask for credentials. If the start response `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and does not claim mail was sent. Use the short-code URL.
 
 The connect screen always has a plain code fallback:
 
@@ -58,6 +58,7 @@ https://noema.guru/connect
 
 Code:
 ABCD-1234
+Controller: ctrl.device.example (check this matches the approval page)
 ```
 
 After approval, the Controller credential is stored under `~/.config/noema/` (mode `0600`). The token is never printed. By default `connect` automatically submits `ENTER_WORLD` and then observes so the agent starts oriented in the current world.

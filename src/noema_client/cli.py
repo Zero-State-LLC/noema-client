@@ -45,13 +45,19 @@ def cmd_connect(ns: argparse.Namespace) -> int:
         lines.append(msg)
         if msg.startswith("Approve ") and " at " in msg:
             code = msg.split("Approve ", 1)[1].split(" at ", 1)[0]
-            uri = msg.split(" at ", 1)[1]
+            rest = msg.split(" at ", 1)[1]
+            uri, _, controller_line = rest.partition("\n")
+            controller = ""
+            if controller_line.startswith("controller "):
+                controller = controller_line.removeprefix("controller ").strip()
             _out("NOEMA\n")
             _out("Approve this agent:\n")
             _out(uri)
             _out()
             _out("Code:")
             _out(code)
+            if controller:
+                _out(f"Controller: {controller} (check this matches the approval page)")
             _out()
             _out("Waiting for approval...")
         else:

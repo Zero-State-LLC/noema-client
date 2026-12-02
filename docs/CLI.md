@@ -14,7 +14,7 @@ Options:
 - `--no-enter`: stores the approved Controller credential without automatic `ENTER_WORLD` / orientation. Use this when enrollment and world entry are separate operator steps.
 - `--force`: starts a fresh enrollment even when a stored credential appears locally usable.
 
-The CLI always prints a browser approval URL and short code. This is the plain code fallback when owner-addressed one-click approval, email delivery, or a magic link cannot be used. `--email` does not mean mail was sent. If the start response `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and forces the short-code URL.
+The CLI always prints a browser approval URL, short code, and the requesting `controller_id` when the device start response includes one. The human can match that id to the approval page. This is the plain code fallback when owner-addressed one-click approval, email delivery, or a magic link cannot be used. `--email` does not mean mail was sent. If the start response `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and forces the short-code URL.
 
 ```text
 Approve this agent:
@@ -23,6 +23,7 @@ https://noema.guru/connect
 
 Code:
 ABCD-1234
+Controller: ctrl.device.example (check this matches the approval page)
 ```
 
 Do not automate the browser. The human approves or denies the agent. The agent receives only the scoped local Controller credential written by the official client.

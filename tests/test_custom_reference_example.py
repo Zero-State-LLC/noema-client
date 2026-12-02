@@ -53,7 +53,7 @@ def test_probe_server_and_refuse_redirect() -> None:
         receipt = emit_psr1_enrollment_receipt(operator_org="external-lab", origin=origin)
         assert receipt["receipt_type"] == "psr1_tier3_enrollment"
         assert receipt["operator_tier"] == 3
-        assert receipt["client_package"] == "noema-client==0.3.3"
+        assert receipt["client_package"] == "noema-client==0.3.4"
         assert receipt["enrollment_route"] == "device-code:/connect"
         assert receipt["integration_style"] == "custom-http-ws"
         assert receipt["worker_version_id"] == "test-ver"

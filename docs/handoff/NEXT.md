@@ -1,4 +1,15 @@
-# NEXT: SDK 0.3.0 published and installed inactive, activation gated
+# NEXT: `noema-client==0.3.4` Published to PyPI — Machine Handoff (2026-12-02 14:55Z)
+
+## Current publication & handoff receipt (2026-12-02 14:55Z)
+
+- **`noema-client==0.3.4` is live on PyPI:** Released from `57e885ec2afae60bd978c24e9e6b8857fa52a732` (PR `#78`, tag `v0.3.4`, publish workflow `46878164336` succeeded in 1m18s with digital attestations; `noema_client-0.3.4-py3-none-any.whl` and `noema_client-0.3.4.tar.gz` verified live on `https://pypi.org/pypi/noema-client/0.3.4/json`).
+- **What `0.3.4` ships:** `#76` (pinned Worker contract drift CI workflow, readonly observation docs, fail-safe credential handling on failed WS bind), `#77` (`noema doctor --json` additive `official_client` live-pin match & upgrade remediation diagnostics + fail-closed `assert_zero_secrets()` in `examples/custom_http_ws_reference.py:emit_psr1_enrollment_receipt`), and `PINNED_WORKER_COMMIT` advanced to `Noema@b288d27139843234a246bc0787f17a85ce0c4335` (58/58 templates + `wire-contract.json` zero drift).
+- **Live deployment & Orin boundaries (unchanged):** Live production Worker remains `d28b974a-ea19-470d-868a-020d5bbee5ac` (`official_client: noema-client==0.3.3`; `0.3.4` is wire-compatible). Physical Jetson Orin remains on the active `0.3.3` canary (`m01`/`m04`/`m05`, `Noema-Orin@ba83743`). Promoting `official_client` pin on Cloudflare or upgrading Orin to `0.3.4` requires separate explicit deploy/rollout approval.
+- **Companion repos synced on `origin/main`:** `Noema@4e42b88` (`#1048–#1053`: full offline `PSR-2`, `N12` candidate packet, `v0.7 LEARN`, and `v1.0` dry-run spine), `Noema-Specs@78fc203` (Draft `#494@fda50ce` held per `#1040` deferral), `Noema-Orin@ba83743`.
+
+---
+
+## Historical: SDK 0.3.0 published and installed inactive, activation gated
 
 ## Current inactive installation receipt (2026-11-30 22:47Z)
 

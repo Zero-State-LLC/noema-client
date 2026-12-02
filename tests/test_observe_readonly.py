@@ -460,3 +460,84 @@ def test_readonly_without_credential_ids_recovers_after_corrected_response(tmp_p
         client.close()
         server.shutdown()
         server.server_close()
+
+
+def test_expected_genesis_id_comparison_only_when_nonstrict(tmp_path):
+    from noema_client import ObservationIdentityError
+
+    # Missing identity when expected_genesis_id is provided -> never falls back to expected_genesis_id.
+    legacy_client, legacy_calls = make_client(tmp_path, {"world_name": "legacy"})
+    with pytest.raises(ObservationIdentityError) as missing_exc:
+        legacy_client.observe_readonly(require_identity=False, expected_genesis_id="genesis.one")
+    assert missing_exc.value.code == "OBSERVATION_IDENTITY_REQUIRED"
+    assert legacy_client.observation is None
+    assert legacy_calls == ["OBSERVE"]
+
+    # Mismatched genesis_id when require_identity=False -> typed mismatch error, no state update.
+    mismatch_data = payload()
+    mismatch_data["genesis_id"] = "genesis.other"
+    client, calls = make_client(tmp_path, mismatch_data)
+    before = client.observation = to_observation({"cycle": 5})
+    session_before = vars(client.session).copy()
+    with pytest.raises(ObservationIdentityError) as mismatch_exc:
+        client.observe_readonly(require_identity=False, expected_genesis_id="genesis.one")
+    assert mismatch_exc.value.code == "OBSERVATION_IDENTITY_MISMATCH"
+    assert client.observation is before
+    assert vars(client.session) == session_before
+    assert calls == ["OBSERVE"]
+
+
+@pytest.mark.parametrize("envelope", ["ERROR", "OBSERVE"])
+def test_websocket_not_in_world_no_entry_or_reconnect(tmp_path, envelope):
+    from fake_ws import FakeWsServer
+
+    from noema_client.errors import NoemaActionRejected
+    from noema_client.protocol import WebSocketGateway
+
+    class NotInWorldWs(FakeWsServer):
+        def handle(self, msg, sock):
+            if msg["type"] == "OBSERVE":
+                self.frames.append(msg)
+                failure = {"code": "NOT_IN_WORLD", "message": "player has not entered world"}
+                response = {
+                    "protocol": "agent-protocol/v1",
+                    "type": envelope,
+                    "request_id": msg["request_id"],
+                }
+                if envelope == "ERROR":
+                    response["error"] = failure
+                else:
+                    response["body"] = {"ok": False, "error": failure}
+                return response
+            return super().handle(msg, sock)
+
+    client, _ = make_client(tmp_path, payload())
+    server = NotInWorldWs()
+    server.require_seal = False
+    gateway = WebSocketGateway(
+        "ws://fixture/protocol/v1/ws", StaticTokenProvider("opaque"), connect_factory=server.connect
+    )
+    gateway.connect_session()
+    client._gateway = gateway
+    before = vars(client.session).copy()
+    with pytest.raises(NoemaActionRejected) as exc_info:
+        client.observe_readonly(require_identity=True)
+    assert exc_info.value.code == "NOT_IN_WORLD"
+    assert client.observation is None
+    assert vars(client.session) == before
+    assert server.connections == 1
+    assert not server.in_world
+    assert [f["type"] for f in server.frames] == ["HELLO", "AUTH", "OBSERVE"]
+    gateway.close()
+
+
+def test_readonly_malformed_non_dict_observation_preserves_state(tmp_path):
+    client, calls = make_client(tmp_path, ["malformed"])
+    before = client.observation = to_observation({"cycle": 7})
+    session_before = vars(client.session).copy()
+    with pytest.raises(NoemaProtocolError) as exc_info:
+        client.observe_readonly(require_identity=True)
+    assert exc_info.value.code == "PROTOCOL_MISMATCH"
+    assert client.observation is before
+    assert vars(client.session) == session_before
+    assert calls == ["OBSERVE"]

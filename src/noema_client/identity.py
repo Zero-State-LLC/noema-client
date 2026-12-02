@@ -5,12 +5,12 @@ from __future__ import annotations
 import unicodedata
 from typing import Any
 
-from noema_client.errors import FailureClass, NoemaProtocolError
+from noema_client.errors import FailureClass, ObservationIdentityError
 from noema_client.types import ObservationIdentity
 
 
-def identity_error(code: str, message: str) -> NoemaProtocolError:
-    return NoemaProtocolError(code, message, failure=FailureClass.PROTOCOL)
+def identity_error(code: str, message: str) -> ObservationIdentityError:
+    return ObservationIdentityError(code, message, failure=FailureClass.PROTOCOL)
 
 
 def parse_identity(data: dict[str, Any]) -> ObservationIdentity | None:

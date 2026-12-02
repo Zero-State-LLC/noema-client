@@ -73,7 +73,7 @@ def _default_client_version() -> str:
 
         return installed_version
     except ImportError:  # pragma: no cover - standalone fallback outside installed package
-        return "0.3.3"
+        return "0.3.4"
 
 
 def _is_forbidden_key(key: str) -> bool:

@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-02
+
+### Added
+- `noema doctor --json` additive `official_client` pin-match diagnostics (`installed_client_version`, `server_official_client`, `client_pin_matches`) and upgrade remediation guidance (`client_pin_remediation`) when the server's advertised `official_client` pin differs from the installed client (`#77`).
+- Fail-closed `assert_zero_secrets()` guard and strict receipt validation in `examples/custom_http_ws_reference.py:emit_psr1_enrollment_receipt` (`#77`).
+- Pinned Worker contract drift CI workflow (`.github/workflows/worker-contract-drift.yml`) checking both `worker_affordance_cmds.json` and `wire-contract.json` against a fixed `Zero-State-LLC/Noema` commit, plus explicit readonly semantics documentation in `README.md` (`#76`).
+
+### Changed
+- Advanced `.github/workflows/worker-contract-drift.yml` `PINNED_WORKER_COMMIT` to `Zero-State-LLC/Noema` `main` `b288d27139843234a246bc0787f17a85ce0c4335` (`Noema#1044` legacy v1 observation compatibility restoration + `Noema#1047` live Worker `d28b974a` sync; 58/58 affordance templates and `wire-contract.json` verified zero drift).
+- Bumped reference examples (`examples/custom_http_ws_reference.py`, `examples/framework_adapter_reference.py`) to `noema-client==0.3.4`.
+
+### Fixed
+- Prevented persisting leaked resume tokens or mutating local credential state on failed WebSocket bind during `NoemaClient` observe/readonly flows (`#76`).
+
 ## [0.3.3] - 2026-12-01
 
 ### Added
@@ -41,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Distinguished `429` / `RATE_LIMITED` / `PACE_LIMITED`, `SETTLEMENT_RETRY` / Postgres `57014` statement timeouts / HTTP `5xx`, `COMMAND_RECEIPT_MISSING`, and `IDEMPOTENCY_CONFLICT` from generic `ACTION_REJECTED`.
 - Preserved accumulated `TurnResult`s and `opening_entry` on `PlayReport` if transport/auth/world errors occur mid-session during `play()` (closing `#59`).
 
-[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.3...HEAD
+[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.4...HEAD
+[0.3.4]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.4
 [0.3.3]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.3
 [0.3.2]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.2

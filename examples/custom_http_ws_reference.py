@@ -57,7 +57,7 @@ def emit_psr1_enrollment_receipt(
         "server_origin": origin,
         "worker_version_id": probe["worker_version_id"],
         "world_id": probe["world_id"],
-        "client_package": "noema-client==0.3.2",
+        "client_package": "noema-client==0.3.3",
         "enrollment_route": "device-code:/connect",
         "integration_style": "custom-http-ws",
         "first_observe_ok": first_observe_ok,

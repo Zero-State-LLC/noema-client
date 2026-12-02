@@ -71,8 +71,11 @@ def test_missing_identity_strict_and_legacy(tmp_path):
 
 def test_strict_needs_context(tmp_path):
     client = NoemaClient(server="https://fixture", config_home=tmp_path)
-    with pytest.raises(NoemaError):
+    with pytest.raises(NoemaAuthError) as exc_info:
         client.observe_readonly(require_identity=True)
+    assert exc_info.value.code == "AUTH_REQUIRED"
+    assert exc_info.value.failure == FailureClass.AUTH_REQUIRED
+    assert exc_info.value.message == "strict observation needs existing authorization"
 
 
 @pytest.mark.parametrize("code", ["NOT_IN_WORLD", "NOT_AUTHORIZED", "TOKEN_EXPIRED", "TOKEN_REVOKED"])
@@ -541,3 +544,241 @@ def test_readonly_malformed_non_dict_observation_preserves_state(tmp_path):
     assert client.observation is before
     assert vars(client.session) == session_before
     assert calls == ["OBSERVE"]
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [
+        {"_http_status": 503, "ok": False, "error": {"code": "STORE_UNAVAILABLE", "message": "busy"}},
+        {
+            "_http_status": 429,
+            "ok": False,
+            "error": {"code": "RATE_LIMITED", "message": "slow down", "retry_after_ms": 1},
+        },
+        {"_http_status": 409, "ok": False, "error": {"code": "SETTLEMENT_RESYNC", "message": "resync"}},
+        TimeoutError("transient observe timeout"),
+    ],
+    ids=["store_unavailable", "rate_limited", "settlement_resync", "timeout"],
+)
+def test_observe_readonly_http_single_attempt_no_retry_on_retryable_failure(tmp_path, outcome):
+    save_credential(
+        StoredCredential(
+            access_token="opaque",
+            server="https://fixture",
+            player_id="player.one",
+            controller_id="controller.one",
+        ),
+        tmp_path,
+    )
+    client = NoemaClient(server="https://fixture", config_home=tmp_path, world_id="world.one")
+    calls: list[str] = []
+
+    def http(method, url, body, token, **kwargs):
+        calls.append(body["command"])
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return dict(outcome)
+
+    client._gateway = HttpGateway("https://fixture", StaticTokenProvider("opaque"), http=http)
+    with pytest.raises(NoemaError):
+        client.observe_readonly(require_identity=True)
+    assert calls == ["OBSERVE"]
+
+
+@pytest.mark.parametrize("failure_mode", ["store_unavailable", "connection_drop"])
+def test_observe_readonly_websocket_single_attempt_no_retry_on_retryable_failure(tmp_path, failure_mode):
+    from fake_ws import FakeWsServer
+
+    from noema_client.protocol import WebSocketGateway
+
+    class RetryableFailWs(FakeWsServer):
+        def handle(self, msg, sock):
+            if msg["type"] == "OBSERVE":
+                self.frames.append(msg)
+                if failure_mode == "connection_drop":
+                    raise ConnectionError("socket dropped during observe")
+                return {
+                    "protocol": "agent-protocol/v1",
+                    "type": "ERROR",
+                    "request_id": msg["request_id"],
+                    "error": {"code": "STORE_UNAVAILABLE", "message": "store temporarily busy"},
+                }
+            return super().handle(msg, sock)
+
+    client, _ = make_client(tmp_path, payload())
+    server = RetryableFailWs()
+    server.require_seal = False
+    gateway = WebSocketGateway(
+        "ws://fixture/protocol/v1/ws", StaticTokenProvider("opaque"), connect_factory=server.connect
+    )
+    gateway.connect_session()
+    client._gateway = gateway
+    try:
+        with pytest.raises(NoemaError):
+            client.observe_readonly(require_identity=True)
+        assert server.connections == 1
+        assert [f["type"] for f in server.frames] == ["HELLO", "AUTH", "OBSERVE"]
+    finally:
+        gateway.close()
+
+
+@pytest.mark.parametrize(
+    "failure_mode",
+    ["auth_error", "observe_error", "identity_mismatch", "strict_missing_context"],
+)
+def test_failed_ws_bind_during_observe_readonly_leaves_credential_file_unchanged(tmp_path, failure_mode):
+    from fake_ws import FakeWsServer
+
+    from noema_client.config import credential_path, load_credential
+    from noema_client.discovery import Discovery
+
+    ws = FakeWsServer()
+    original_handle = ws.handle
+    obs_data = payload()
+    obs_data.update(player_id="player.fixture", controller_id="ctrl.fixture")
+    if failure_mode == "identity_mismatch":
+        obs_data["player_id"] = "player.wrong"
+    ws._observation = lambda: dict(obs_data)
+
+    def custom_handle(msg, sock):
+        if failure_mode == "auth_error" and msg["type"] == "AUTH":
+            ws.frames.append(msg)
+            return {
+                "protocol": "agent-protocol/v1",
+                "type": "ERROR",
+                "request_id": msg["request_id"],
+                "error": {"code": "NOT_AUTHORIZED", "message": "auth rejected"},
+            }
+        if failure_mode == "observe_error" and msg["type"] == "OBSERVE":
+            ws.frames.append(msg)
+            return {
+                "protocol": "agent-protocol/v1",
+                "type": "ERROR",
+                "request_id": msg["request_id"],
+                "error": {"code": "NOT_IN_WORLD", "message": "not in world"},
+            }
+        reply = original_handle(msg, sock)
+        if failure_mode == "strict_missing_context" and msg["type"] == "AUTH":
+            reply["body"].pop("player_id", None)
+            reply["body"].pop("controller_id", None)
+        return reply
+
+    ws.handle = custom_handle
+
+    cred_kwargs = {"access_token": "opaque", "server": "https://fixture"}
+    if failure_mode != "strict_missing_context":
+        cred_kwargs.update(player_id="player.fixture", controller_id="ctrl.fixture")
+    save_credential(StoredCredential(**cred_kwargs), tmp_path)
+    cred_file = credential_path(tmp_path)
+    before_bytes = cred_file.read_bytes()
+
+    client = NoemaClient(
+        server="https://fixture",
+        config_home=tmp_path,
+        transport="websocket",
+        world_id="world.one",
+        ws_connect=ws.connect,
+    )
+    client.discovery = Discovery(
+        "https://fixture",
+        transports=["websocket"],
+        websocket_uri="/protocol/v1/ws",
+    )
+    client.seal = ws.accepted_seal
+    session_before = vars(client.session).copy()
+
+    try:
+        with pytest.raises(NoemaError):
+            client.observe_readonly(require_identity=True)
+        assert cred_file.read_bytes() == before_bytes
+        disk_cred = load_credential(tmp_path)
+        assert disk_cred is not None and disk_cred.resume_token is None
+        assert client._credential is not None and client._credential.resume_token is None
+        assert vars(client.session) == session_before
+        assert client.session.resume == "none"
+    finally:
+        client.close()
+
+
+def test_observe_readonly_persists_resume_only_after_success(tmp_path):
+    from fake_ws import FakeWsServer
+
+    from noema_client.config import credential_path, load_credential
+    from noema_client.discovery import Discovery
+
+    ws = FakeWsServer()
+    obs_data = payload()
+    obs_data.update(player_id="player.wrong", controller_id="ctrl.fixture")
+    ws._observation = lambda: dict(obs_data)
+
+    save_credential(
+        StoredCredential(
+            access_token="opaque",
+            server="https://fixture",
+            player_id="player.fixture",
+            controller_id="ctrl.fixture",
+        ),
+        tmp_path,
+    )
+    cred_file = credential_path(tmp_path)
+    before_bytes = cred_file.read_bytes()
+
+    client = NoemaClient(
+        server="https://fixture",
+        config_home=tmp_path,
+        transport="websocket",
+        world_id="world.one",
+        ws_connect=ws.connect,
+    )
+    client.discovery = Discovery(
+        "https://fixture",
+        transports=["websocket"],
+        websocket_uri="/protocol/v1/ws",
+    )
+    client.seal = ws.accepted_seal
+
+    try:
+        with pytest.raises(NoemaProtocolError, match="player_id mismatch"):
+            client.observe_readonly(require_identity=True)
+        assert cred_file.read_bytes() == before_bytes
+        assert load_credential(tmp_path).resume_token is None
+
+        obs_data["player_id"] = "player.fixture"
+        observed = client.observe_readonly(require_identity=True)
+        assert observed.identity.player_id == "player.fixture"
+        assert client.session.resume == "stored"
+        assert load_credential(tmp_path).resume_token == "resume.fixture.1"
+    finally:
+        client.close()
+
+
+def test_strict_auth_required_error_messages_and_guards(tmp_path):
+    # Pre-bound gateway without credential or connected session must still hit the
+    # explicit strict-mode authorization guard (not fall through to _require_gateway).
+    calls: list[str] = []
+
+    def http(method, url, body, token, **kwargs):
+        calls.append(body["command"])
+        return {"ok": True, "observation": payload()}
+
+    unauthed = NoemaClient(server="https://fixture", config_home=tmp_path, world_id="world.one")
+    unauthed._gateway = HttpGateway("https://fixture", StaticTokenProvider("opaque"), http=http)
+    with pytest.raises(NoemaAuthError) as exc_info:
+        unauthed.observe_readonly(require_identity=True)
+    assert exc_info.value.code == "AUTH_REQUIRED"
+    assert exc_info.value.failure == FailureClass.AUTH_REQUIRED
+    assert exc_info.value.message == "strict observation needs existing authorization"
+    assert calls == []
+
+    # Missing player_id, missing controller_id, or both must raise the exact
+    # authenticated-identity-context error without sending OBSERVE.
+    for player_id, controller_id in [(None, "controller.one"), ("player.one", None), (None, None)]:
+        client, sent = make_client(tmp_path, payload())
+        client._credential.player_id = player_id
+        client._credential.controller_id = controller_id
+        with pytest.raises(NoemaAuthError) as ctx_exc:
+            client.observe_readonly(require_identity=True)
+        assert ctx_exc.value.code == "AUTH_REQUIRED"
+        assert ctx_exc.value.failure == FailureClass.AUTH_REQUIRED
+        assert ctx_exc.value.message == "strict observation needs authenticated identity context"
+        assert sent == []

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-01
+
+### Added
+- Provider-neutral `AuthenticatedIdentity` (alias for frozen `ObservationIdentity`, schema `noema.observation-identity/1`) and `ObservationIdentityError(NoemaProtocolError)` exported from `noema_client` (`#63` / `Noema-Specs#481`).
+- Bidirectional `wire-contract.json` parity suite (`tests/fixtures/wire-contract.json`, `tests/test_wire_contract_parity.py`) verifying every Worker affordance argument key, all 52 observation top-level keys, and all 7 hosted identity keys stay preserved end-to-end.
+
+### Fixed
+- Hardened `NoemaClient.observe_readonly(require_identity=False, expected_genesis_id=None)` and `to_observation()` to reject non-dict observation payloads before replacing cached state, reject boolean snapshot coordinates, validate identity against the authenticated session and comparison-only `expected_genesis_id`, and never auto-`ENTER_WORLD` across HTTP or WebSocket transports.
+- Preserved the distinction between absent `open_contracts` and explicit empty `[]` under hosted identity.
+
 ## [0.3.2] - 2026-12-01
 
 ### Added
@@ -31,5 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Distinguished `429` / `RATE_LIMITED` / `PACE_LIMITED`, `SETTLEMENT_RETRY` / Postgres `57014` statement timeouts / HTTP `5xx`, `COMMAND_RECEIPT_MISSING`, and `IDEMPOTENCY_CONFLICT` from generic `ACTION_REJECTED`.
 - Preserved accumulated `TurnResult`s and `opening_entry` on `PlayReport` if transport/auth/world errors occur mid-session during `play()` (closing `#59`).
 
-[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.3
 [0.3.2]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.2

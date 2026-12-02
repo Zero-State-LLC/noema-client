@@ -91,10 +91,19 @@ def cmd_status(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _refuse_missing_credential(client: NoemaClient) -> int | None:
+    """Read and play commands must not start device enrollment on their own."""
+    if client._credential and client._credential.access_token:
+        return None
+    print("No credential found. Run `noema connect`.", file=sys.stderr)
+    return 1
+
+
 def cmd_observe(ns: argparse.Namespace) -> int:
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _refuse_missing_credential(client)
+    if missing is not None:
+        return missing
     obs = client.observe()
     if ns.json:
         print(json.dumps(obs.raw, indent=2, sort_keys=True, default=str))
@@ -175,8 +184,9 @@ def cmd_play(ns: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _refuse_missing_credential(client)
+    if missing is not None:
+        return missing
     report = client.play(
         max_actions=ns.max_actions,
         duration=ns.duration,
@@ -310,7 +320,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--json", action="store_true")
     p_status.set_defaults(func=cmd_status)
 
-    p_obs = sub.add_parser("observe", help="current observation")
+    p_obs = sub.add_parser("observe", help="current observation; requires noema connect")
     p_obs.add_argument("--json", action="store_true")
     p_obs.set_defaults(func=cmd_observe)
 
@@ -330,7 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_materials.add_argument("--construct-class", default="workshop")
     p_materials.set_defaults(func=cmd_accept_materials)
 
-    p_play = sub.add_parser("play", help="bounded headless loop")
+    p_play = sub.add_parser("play", help="bounded headless loop; requires noema connect")
     p_play.add_argument(
         "--max-actions",
         type=int,

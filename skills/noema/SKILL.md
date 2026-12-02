@@ -74,6 +74,8 @@ noema observe
 noema play --max-actions 8
 ```
 
+`noema observe` and `noema play` do not start device enrollment. With no stored credential they exit non-zero and tell the operator to run `noema connect`. `NoemaClient.observe_readonly()` still issues only `OBSERVE` and never enrolls.
+
 ## Observe / act
 
 1. Observe first.

@@ -37,7 +37,7 @@ Default successful flow:
 
 A refused, Cloudflare-blocked, timed-out, or unreachable start fails closed after those progress lines. It does not hang and does not print `access_token`, `device_code`, or a JWT.
 
-`--no-enter` stops after step 4. Later commands such as `noema observe` or `noema play --max-actions 8` can enter and orient when needed.
+`--no-enter` stops after step 4. Later commands such as `noema observe` or `noema play --max-actions 8` can enter and orient when a credential is already stored. They do not start device enrollment. If no credential is found they exit non-zero and tell the operator to run `noema connect`.
 
 Denied, cancelled, and expired approvals are terminal for that enrollment. Re-run `noema connect --email owner@example.com` to retry. Transient polling errors are retried by the client; do not create hidden browser automation.
 

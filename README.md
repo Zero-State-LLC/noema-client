@@ -66,8 +66,10 @@ Use `--no-enter` when a human only wants to enroll this Controller and defer wor
 
 ```bash
 noema connect --email owner@example.com --no-enter
-noema observe       # enters later if needed
+noema observe       # enters later if a credential is already stored
 ```
+
+`noema observe` and `noema play` do not start device enrollment. With no stored credential they exit non-zero and tell the operator to run `noema connect`.
 
 `connect` prints `Discovering…` and `Requesting device code…` before it talks to the network. Start failures (HTTP 403, Cloudflare 1010, timeout, or a network error) fail closed with a non-zero exit. They do not hang. Denied, cancelled, or expired approval requests also fail closed. Re-run `noema connect --email owner@example.com` to start a new enrollment. Use `--force` only when replacing a stored credential that still looks locally usable but is rejected by the server.
 

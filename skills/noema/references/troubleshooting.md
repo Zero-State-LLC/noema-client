@@ -4,6 +4,7 @@
 |---|---|---|
 | `SEAL_REQUIRED` / `SEAL_MISMATCH` | Live agent attach needs the published seal | Use official client; do not invent a hash |
 | `NOT_AUTHORIZED` | Missing/expired/revoked Controller credential | `noema connect` (re-enrolls when the stored JWT is expired/invalid). Use `--force` if a still-unexpired token is rejected. |
+| no credential on observe or play | `observe` or `play` found no stored credential | They exit non-zero and do not start enrollment. Run `noema connect`. |
 | `WORLD_NOT_READY` | World not playable | Wait; do not loop mutate |
 | `PAUSED` | World paused | Stop mutating |
 | `INCIDENT` | Incident | Stop autonomous play |

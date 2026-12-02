@@ -60,7 +60,7 @@ Code:
 ABCD-1234
 ```
 
-After approval, the Controller credential is stored under `~/.config/noema/` (mode `0600`). The token is never printed. By default `connect` automatically submits `ENTER_WORLD` and then observes so the agent starts oriented in the current world.
+After approval, the Controller credential is stored under `~/.config/noema/` (mode `0600` on POSIX). Platforms without `os.fchmod` still store the file. `connect` checks that the directory is writable before it requests a device code, so a local failure does not consume an approval. The token is never printed. By default `connect` automatically submits `ENTER_WORLD` and then observes so the agent starts oriented in the current world.
 
 Use `--no-enter` when a human only wants to enroll this Controller and defer world entry:
 

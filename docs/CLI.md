@@ -32,8 +32,10 @@ Default successful flow:
 1. CLI prints `Discovering…`, then `Requesting device code…`, then calls discovery and `POST /v1/auth/device` (optionally with `owner_email`).
 2. CLI prints the approval URL and short code, then waits with periodic `authorization_pending` heartbeats.
 3. Human approves in the browser. The CLI prints `Approved.`, `Denied.`, or `Expired.` as a distinct terminal line.
-4. CLI stores `~/.config/noema/credential.json` with mode `0600`.
+4. CLI stores `~/.config/noema/credential.json` with mode `0600` on POSIX. Platforms without `os.fchmod` still store the file. `tempfile.mkstemp` is already user-private there.
 5. CLI automatically submits `ENTER_WORLD` and observes for orientation.
+
+Before it requests a device code, `connect` checks that the config directory is writable. If the check fails, the command exits and does not poll the token endpoint, so a human approval is not consumed by a local write failure.
 
 A refused, Cloudflare-blocked, timed-out, or unreachable start fails closed after those progress lines. It does not hang and does not print `access_token`, `device_code`, or a JWT.
 

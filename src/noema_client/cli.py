@@ -91,10 +91,23 @@ def cmd_status(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _require_credential(client: NoemaClient) -> int | None:
+    """Read commands must not start device enrollment. Connect is explicit."""
+    if getattr(client, "_credential", None):
+        return None
+    print(
+        "error: no stored credential. Run `noema connect` and wait for approval. "
+        "observe, play, and act do not start enrollment.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def cmd_observe(ns: argparse.Namespace) -> int:
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing:
+        return missing
     obs = client.observe()
     if ns.json:
         print(json.dumps(obs.raw, indent=2, sort_keys=True, default=str))
@@ -105,8 +118,9 @@ def cmd_observe(ns: argparse.Namespace) -> int:
 
 def cmd_act(ns: argparse.Namespace) -> int:
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing:
+        return missing
     action_upper = (ns.action or "").upper()
     if action_upper != "ENTER_WORLD":
         try:
@@ -175,8 +189,9 @@ def cmd_play(ns: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing:
+        return missing
     report = client.play(
         max_actions=ns.max_actions,
         duration=ns.duration,

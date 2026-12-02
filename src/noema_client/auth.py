@@ -232,6 +232,9 @@ class DeviceEnrollment:
         if force_short_code:
             self._announce(EMAIL_UNCONFIGURED)
         self._announce(f"Approve {user_code} at {uri}")
+        controller_id = self._meta.get("controller_id")
+        if controller_id:
+            self._announce(f"Controller: {controller_id}")
         return dict(self._meta)
 
     def poll_until_ready(self) -> dict[str, Any]:
@@ -250,6 +253,13 @@ class DeviceEnrollment:
                 self._sleep(self._interval)
                 continue
             status = polled.get("status")
+            http_status = int(polled.get("_http_status") or 0)
+            err = polled.get("error") if isinstance(polled.get("error"), dict) else {}
+            err_code = str(err.get("code") or "")
+            if http_status >= 400 and err_code not in {"slow_down"} and status not in {"authorization_pending", "pending", "slow_down"}:
+                detail = str(err.get("message") or err_code or "device enroll failed")
+                self._announce(_terminal_announce(err_code or "failed"))
+                raise NoemaAuthError("AUTH_REQUIRED", f"device enroll closed: {detail}", failure=FailureClass.AUTH_REQUIRED)
             if status == "approved" and polled.get("access_token"):
                 self._token = str(polled["access_token"])
                 self._meta["player_id"] = polled.get("player_id") or self._meta.get("player_id")

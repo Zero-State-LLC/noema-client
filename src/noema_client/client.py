@@ -100,6 +100,23 @@ def _same_origin(server: str, destination: str, *, websocket: bool = False) -> b
         return False
 
 
+def _parse_official_client(value: Any) -> tuple[str | None, str | None]:
+    """Parse `/version`'s `official_client` pin into `(raw_pin, expected_version)`."""
+    if not isinstance(value, str):
+        return None, None
+    raw = value.strip()
+    if not raw:
+        return None, None
+    if "==" in raw:
+        pkg, _, ver = raw.partition("==")
+        pkg_norm = pkg.strip().lower().replace("_", "-")
+        ver_norm = ver.strip()
+        if pkg_norm == "noema-client" and ver_norm:
+            return raw, ver_norm
+        return raw, None
+    return raw, raw
+
+
 class PlayBoundsError(ValueError):
     """A duration / cooldown / max-actions value that cannot bound a session."""
 
@@ -853,6 +870,9 @@ class NoemaClient:
         origin_ok = True if (cred is None or not cred.server) else _same_origin(cred.server, self.server)
         report: dict[str, Any] = {
             "client_version": __version__,
+            "installed_client_version": __version__,
+            "server_official_client": None,
+            "client_pin_matches": None,
             "config_dir": str(self.config_home),
             "config_dir_mode": _mode(self.config_home),
             "credential": credential_state(cred.access_token if cred else None),
@@ -870,6 +890,17 @@ class NoemaClient:
             ver = self._http("GET", f"{self.server}/version", None, None)
             if int(ver.get("_http_status") or 200) < 400:
                 report["worker_version"] = ver.get("worker_version_id") or ver.get("version") or "unknown"
+                server_pin, expected_version = _parse_official_client(ver.get("official_client"))
+                if server_pin is not None:
+                    report["server_official_client"] = server_pin
+                    pin_matches = expected_version == __version__
+                    report["client_pin_matches"] = pin_matches
+                    if not pin_matches:
+                        install_spec = server_pin if "==" in server_pin else f"noema-client=={server_pin}"
+                        report["client_pin_remediation"] = (
+                            f"Installed noema-client {__version__} does not match server official_client "
+                            f"({server_pin}); run: pip install {install_spec}"
+                        )
             else:
                 report["worker_version"] = "unavailable"
         except Exception as exc:

@@ -13,7 +13,11 @@ import examples.custom_http_ws_reference as ref_mod
 from examples.custom_http_ws_reference import assert_zero_secrets, emit_psr1_enrollment_receipt
 from noema_client import __version__
 
-SPECS_CHECKER = Path("/home/myslef/projects/noema-suite/Noema-Specs/tools/check_psr1_readiness.py")
+_SIBLING_SPECS_CHECKER = (
+    Path(__file__).resolve().parents[2] / "Noema-Specs" / "tools" / "check_psr1_readiness.py"
+)
+_LEGACY_SPECS_CHECKER = Path("/home/myslef/projects/noema-suite/Noema-Specs/tools/check_psr1_readiness.py")
+SPECS_CHECKER = _SIBLING_SPECS_CHECKER if _SIBLING_SPECS_CHECKER.is_file() else _LEGACY_SPECS_CHECKER
 
 SAMPLE_PROBE: dict[str, Any] = {
     "origin": "https://noema.guru",

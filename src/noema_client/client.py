@@ -36,6 +36,7 @@ from noema_client.config import (
     clear_credential,
     config_dir,
     credential_path,
+    ensure_config_dir_writable,
     load_aliases,
     load_credential,
     load_server,
@@ -49,6 +50,7 @@ from noema_client.errors import (
     NoemaAuthError,
     NoemaError,
     NoemaProtocolError,
+    NoemaSealError,
     NoemaTransportError,
     NoemaWorldIncident,
     NoemaWorldPaused,
@@ -66,7 +68,7 @@ from noema_client.policy import ClientPolicy
 from noema_client.protocol import WebSocketGateway, derive_ws_url, is_retryable_ws_error
 from noema_client.redaction import collect_secrets
 from noema_client.runner import Runner
-from noema_client.seal import refused_play_flag, resolve_seal
+from noema_client.seal import refused_play_flag, resolve_seal, seal_mismatch_detail, sealed_prompt_hash
 from noema_client.session import Session
 from noema_client.telemetry import Telemetry
 from noema_client.transport import CommandTransport, HttpGateway, call_http, classify, default_http
@@ -288,6 +290,7 @@ class NoemaClient:
         force: bool = False,
         owner_email: str | None = None,
         auto_enter: bool = True,
+        controller_label: str | None = None,
     ) -> StoredCredential:
         if refused_play_flag(self):
             raise NoemaError("SEAL", "live play flags are refused")
@@ -316,6 +319,8 @@ class NoemaClient:
         if cred and cred.access_token and not force and state == "stored":
             self._bind_gateway(cred)
             self.session.connected = True
+            self.session.player_id = cred.player_id or self.session.player_id
+            self.session.controller_id = cred.controller_id or self.session.controller_id
             if auto_enter:
                 self.ensure_in_world()
             return cred
@@ -332,22 +337,30 @@ class NoemaClient:
                 pass
             self._gateway = None
         self.session.connected = False
+        # Verify the config directory is writable before starting device enrollment
+        # or polling the token endpoint, so a local write failure cannot burn a
+        # human approval.
+        ensure_config_dir_writable(self.config_home)
         enrollment = DeviceEnrollment(
             self.server,
             runtime=self.runtime,
             http=self._http,
             announce=announce,
             owner_email=owner_email,
+            controller_label=controller_label,
         )
         meta = enrollment.start()
-        enrollment.poll_until_ready()
+        redeemed = enrollment.poll_until_ready()
         token = enrollment.reveal()
         self.telemetry.remember_secret(token)
+        merged_meta = dict(meta) if isinstance(meta, dict) else {}
+        if isinstance(redeemed, dict):
+            merged_meta.update({k: v for k, v in redeemed.items() if v is not None})
         cred = StoredCredential(
             access_token=token,
-            player_id=meta.get("player_id"),
-            controller_id=meta.get("controller_id"),
-            controller_type="agent",
+            player_id=merged_meta.get("player_id"),
+            controller_id=merged_meta.get("controller_id"),
+            controller_type=str(merged_meta.get("controller_type") or "agent"),
             server=self.server,
             world_id=self.world_id,
             protocol=self.session.protocol,
@@ -874,7 +887,7 @@ class NoemaClient:
             "server_official_client": None,
             "client_pin_matches": None,
             "config_dir": str(self.config_home),
-            "config_dir_mode": _mode(self.config_home),
+            **_config_dir_privacy(self.config_home),
             "credential": credential_state(cred.access_token if cred else None),
             "credential_origin_ok": origin_ok,
             "server": self.server,
@@ -911,6 +924,10 @@ class NoemaClient:
             report["seal"] = "required" if self.seal else "not-required"
             report["isolated"] = self.isolated
             report["world_id"] = self.world_id
+        except NoemaSealError:
+            accepted = list(self.discovery.accepted_seals) if self.discovery else []
+            report["discovery"] = "fail:NoemaSealError"
+            report["seal"] = seal_mismatch_detail(sealed_prompt_hash(), accepted)
         except Exception as exc:
             report["discovery"] = f"fail:{type(exc).__name__}"
         if self.observation:
@@ -1103,3 +1120,17 @@ def _mode(path: Path) -> str:
         return oct(path.stat().st_mode & 0o777)
     except OSError:
         return "missing"
+
+
+def _config_dir_privacy(path: Path) -> dict[str, str]:
+    """POSIX doctor output keeps mode bits.
+
+    Platforms without os.fchmod (Windows) often stat a user-private directory
+    as 0o777. That number is not a privacy defect, so doctor reports whether
+    the current user can write the directory instead of the raw mode.
+    """
+    if hasattr(os, "fchmod"):
+        return {"config_dir_mode": _mode(path)}
+    if not path.exists():
+        return {"config_dir_private": "missing"}
+    return {"config_dir_private": "writable" if os.access(path, os.W_OK) else "not-writable"}

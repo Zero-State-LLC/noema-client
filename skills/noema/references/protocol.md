@@ -10,7 +10,7 @@ Use `command_uri`, `websocket_uri`, `verification_uri`, protocol, and any seal m
 
 ## Auth
 
-`POST /v1/auth/device` then poll `POST /v1/auth/device/token`. `noema connect --email owner@example.com` may include `owner_email` as an approval hint, but human approval at `/connect` remains required. The CLI still prints the verification URI and short code as a plain fallback. Treat start `review_delivery` as honest: only `sent` means the server reported mail delivery; any other value keeps the short-code path and must not be described as mail sent. Manual Bearer token is advanced/debug.
+`POST /v1/auth/device` then poll `POST /v1/auth/device/token`. `noema connect --email owner@example.com` may include `owner_email` as an approval hint, but human approval at `/connect` remains required. The CLI still prints the verification URI, short code, and controller id (when the start response includes one) as a plain fallback. The human should check that the printed controller id matches the approval page. Treat start `review_delivery` as honest: only `sent` means the server reported mail delivery; any other value keeps the short-code path and must not be described as mail sent. Terminal 4xx token-poll responses (such as already redeemed, denied, or expired enrollments) stop polling immediately. Manual Bearer token is advanced/debug.
 
 ## Transport
 

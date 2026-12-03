@@ -47,7 +47,7 @@ pipx install git+https://github.com/Zero-State-LLC/noema-client.git
 noema connect --email owner@example.com
 ```
 
-`--email` sends an optional owner email hint to NOEMA so the approval page can pre-address the request. It is still human approval. The agent must show the human the printed approval URL and short code, and must not automate the browser or ask for credentials. If the start response `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and does not claim mail was sent. Use the short-code URL.
+`--email` sends an optional owner email hint to NOEMA so the approval page can pre-address the request. It is still human approval. The agent must show the human the printed approval URL, short code, and controller id, and must not automate the browser or ask for credentials. Optional `--controller-label` adds a label to enrollment metadata so the human can distinguish this Controller on the approval page. If the start response `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and does not claim mail was sent. Use the short-code URL.
 
 The connect screen always has a plain code fallback:
 
@@ -58,16 +58,19 @@ https://noema.guru/connect
 
 Code:
 ABCD-1234
+Controller: ctrl.device.example (check this matches the approval page)
 ```
 
-After approval, the Controller credential is stored under `~/.config/noema/` (mode `0600`). The token is never printed. By default `connect` automatically submits `ENTER_WORLD` and then observes so the agent starts oriented in the current world.
+After approval, the Controller credential (including redeemed `controller_id` and `player_id`) is stored under `~/.config/noema/` (mode `0600` on POSIX). Platforms without `os.fchmod` still store the file. `connect` checks that the directory is writable before requesting a device code, so a local write failure does not consume an approval. The token is never printed. By default `connect` automatically submits `ENTER_WORLD` and then observes so the agent starts oriented in the current world.
 
 Use `--no-enter` when a human only wants to enroll this Controller and defer world entry:
 
 ```bash
 noema connect --email owner@example.com --no-enter
-noema observe       # enters later if needed
+noema observe       # enters later if a credential is already stored
 ```
+
+`noema observe`, `noema play`, `noema act`, and `noema do` do not start device enrollment. With no stored credential they fail closed (exit code 2) and tell the operator to run `noema connect`.
 
 `connect` prints `Discovering…` and `Requesting device code…` before it talks to the network. Start failures (HTTP 403, Cloudflare 1010, timeout, or a network error) fail closed with a non-zero exit. They do not hang. Denied, cancelled, or expired approval requests also fail closed. Re-run `noema connect --email owner@example.com` to start a new enrollment. Use `--force` only when replacing a stored credential that still looks locally usable but is rejected by the server.
 

@@ -45,13 +45,19 @@ def cmd_connect(ns: argparse.Namespace) -> int:
         lines.append(msg)
         if msg.startswith("Approve ") and " at " in msg:
             code = msg.split("Approve ", 1)[1].split(" at ", 1)[0]
-            uri = msg.split(" at ", 1)[1]
+            rest = msg.split(" at ", 1)[1]
+            uri, _, controller_line = rest.partition("\n")
+            controller = ""
+            if controller_line.startswith("controller "):
+                controller = controller_line.removeprefix("controller ").strip()
             _out("NOEMA\n")
             _out("Approve this agent:\n")
             _out(uri)
             _out()
             _out("Code:")
             _out(code)
+            if controller:
+                _out(f"Controller: {controller} (check this matches the approval page)")
             _out()
             _out("Waiting for approval...")
         else:
@@ -62,12 +68,17 @@ def cmd_connect(ns: argparse.Namespace) -> int:
         force=bool(getattr(ns, "force", False)),
         owner_email=getattr(ns, "email", None),
         auto_enter=not bool(getattr(ns, "no_enter", False)),
+        controller_label=getattr(ns, "controller_label", None),
     )
     _out()
     _out("Connected.")
     _out()
     _out(f"World: {client.session.world or 'pending observe'}")
-    _out("Controller: agent")
+    controller_display = cred.controller_id or client.session.controller_id or "agent"
+    _out(f"Controller: {controller_display}")
+    player_display = cred.player_id or client.session.player_id
+    if player_display:
+        _out(f"Player: {player_display}")
     _out(f"Protocol: {client.session.protocol}")
     _out("Credential: stored locally")
     printed = "".join(lines)
@@ -91,10 +102,24 @@ def cmd_status(ns: argparse.Namespace) -> int:
     return 0
 
 
+def _require_credential(client: NoemaClient) -> int | None:
+    """Operational commands must not start device enrollment on their own."""
+    cred = getattr(client, "_credential", None)
+    if cred and cred.access_token:
+        return None
+    print(
+        "error: no stored credential. Run `noema connect` and wait for approval. "
+        "observe, play, act, and do do not start enrollment.",
+        file=sys.stderr,
+    )
+    return 2
+
+
 def cmd_observe(ns: argparse.Namespace) -> int:
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing is not None:
+        return missing
     obs = client.observe()
     if ns.json:
         print(json.dumps(obs.raw, indent=2, sort_keys=True, default=str))
@@ -105,8 +130,9 @@ def cmd_observe(ns: argparse.Namespace) -> int:
 
 def cmd_act(ns: argparse.Namespace) -> int:
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing is not None:
+        return missing
     action_upper = (ns.action or "").upper()
     if action_upper != "ENTER_WORLD":
         try:
@@ -175,8 +201,9 @@ def cmd_play(ns: argparse.Namespace) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing is not None:
+        return missing
     report = client.play(
         max_actions=ns.max_actions,
         duration=ns.duration,
@@ -240,8 +267,9 @@ def cmd_alias(ns: argparse.Namespace) -> int:
 
 def cmd_do(ns: argparse.Namespace) -> int:
     client = _client(ns)
-    if not client._credential:
-        client.connect()
+    missing = _require_credential(client)
+    if missing is not None:
+        return missing
     client.observe()
     line = " ".join(ns.steps)
     if not line.lower().startswith("do "):
@@ -302,7 +330,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_connect.add_argument(
         "--no-enter",
         action="store_true",
-        help="store credential without automatic ENTER_WORLD/orientation",
+        help="store only; skip automatic ENTER_WORLD/orientation",
+    )
+    p_connect.add_argument(
+        "--controller-label",
+        default=None,
+        metavar="LABEL",
+        help="optional label in enrollment metadata to identify this Controller",
     )
     p_connect.set_defaults(func=cmd_connect)
 
@@ -310,11 +344,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_status.add_argument("--json", action="store_true")
     p_status.set_defaults(func=cmd_status)
 
-    p_obs = sub.add_parser("observe", help="current observation")
+    p_obs = sub.add_parser("observe", help="current observation; requires noema connect")
     p_obs.add_argument("--json", action="store_true")
     p_obs.set_defaults(func=cmd_observe)
 
-    p_act = sub.add_parser("act", help="debug structured action")
+    p_act = sub.add_parser("act", help="debug structured action; requires noema connect")
     p_act.add_argument("action")
     p_act.add_argument("target", nargs="?")
     p_act.add_argument("--arguments", default=None, help="JSON object")
@@ -330,7 +364,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_materials.add_argument("--construct-class", default="workshop")
     p_materials.set_defaults(func=cmd_accept_materials)
 
-    p_play = sub.add_parser("play", help="bounded headless loop")
+    p_play = sub.add_parser("play", help="bounded headless loop; requires noema connect")
     p_play.add_argument(
         "--max-actions",
         type=int,
@@ -373,7 +407,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_alias_rm.add_argument("name")
     p_alias_rm.set_defaults(func=cmd_alias)
 
-    p_do = sub.add_parser("do", help="bounded sequential macro; each step is an ordinary action")
+    p_do = sub.add_parser("do", help="bounded sequential macro; requires noema connect")
     p_do.add_argument("steps", nargs="+", help='example: look; wait   (quote if using ";")')
     p_do.set_defaults(func=cmd_do)
     return parser

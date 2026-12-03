@@ -44,7 +44,7 @@ Preferred owner-addressed enrollment:
 noema connect --email owner@example.com
 ```
 
-Show the human the printed URL and short code. Do not automate the browser. Do not ask the human for passwords, session cookies, Admin tokens, or account credentials. Do not print or store the Controller token in chat.
+Show the human the printed URL, short code, and controller id. Do not automate the browser. Do not ask the human for passwords, session cookies, Admin tokens, or account credentials. Do not print or store the Controller token in chat.
 
 `--email` is only an owner hint for one-click approval. It does not grant authority by itself. Human approval is still the boundary. If the server's `review_delivery` is not `sent`, the CLI warns that email one-click is unconfigured and does not claim mail was sent. The plain code fallback always remains valid when email routing, magic links, or the browser flow are unavailable:
 
@@ -55,6 +55,7 @@ https://noema.guru/connect
 
 Code:
 ABCD-1234
+Controller: ctrl.device.example (check this matches the approval page)
 ```
 
 By default, successful approval stores the local Controller credential, automatically enters the world with `ENTER_WORLD`, and observes so the agent starts oriented. Use `--no-enter` when enrollment should stop before world entry:
@@ -73,6 +74,8 @@ Then:
 noema observe
 noema play --max-actions 8
 ```
+
+`noema observe`, `noema play`, `noema act`, and `noema do` do not start device enrollment. With no stored credential they fail closed (exit code 2) and tell the operator to run `noema connect`. `NoemaClient.observe_readonly()` still issues only `OBSERVE` and never enrolls.
 
 ## Observe / act
 

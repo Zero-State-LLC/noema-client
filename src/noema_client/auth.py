@@ -143,13 +143,44 @@ def _short_code_uri(base_url: str, started: dict[str, Any], user_code: str, *, f
 def _terminal_announce(status: str) -> str:
     if status in {"denied", "access_denied"}:
         return ANNOUNCE_DENIED
-    if status == "expired":
+    if status in {"expired", "expired_token"}:
         return ANNOUNCE_EXPIRED
     if status == "cancelled":
         return ANNOUNCE_CANCELLED
     if status == "approved":
         return ANNOUNCE_APPROVED
     return status
+
+
+def _poll_error_parts(polled: dict[str, Any]) -> tuple[str, str]:
+    raw = polled.get("error")
+    if isinstance(raw, dict):
+        code = str(raw.get("code") or "").strip()
+        message = str(raw.get("message") or "").strip()
+        return code, message
+    if isinstance(raw, str):
+        code = raw.strip()
+        desc = str(polled.get("error_description") or "").strip()
+        return code, desc
+    return "", ""
+
+
+def _format_poll_error(err_code: str, err_message: str, http_status: int) -> str:
+    if err_code and err_message and err_code != err_message:
+        return f"{err_code}: {err_message}"
+    return err_message or err_code or f"HTTP {http_status}"
+
+
+def _terminal_announce_from_error(err_code: str, err_message: str, http_status: int) -> str:
+    lowered_code = err_code.lower()
+    lowered_msg = err_message.lower()
+    if lowered_code in {"denied", "access_denied"} or "denied" in lowered_msg:
+        return ANNOUNCE_DENIED
+    if lowered_code in {"expired", "expired_token"} or "expired" in lowered_msg:
+        return ANNOUNCE_EXPIRED
+    if lowered_code == "cancelled" or "cancelled" in lowered_msg:
+        return ANNOUNCE_CANCELLED
+    return _terminal_announce(err_code or f"HTTP {http_status}")
 
 
 class StaticTokenProvider:
@@ -173,6 +204,7 @@ class DeviceEnrollment:
         sleep: Callable[[float], None] | None = None,
         announce: Callable[[str], None] | None = None,
         owner_email: str | None = None,
+        controller_label: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.runtime = runtime
@@ -185,9 +217,17 @@ class DeviceEnrollment:
         self._interval = 5.0
         self._deadline = 0.0
         self.owner_email = owner_email
+        self.controller_label = controller_label.strip() if isinstance(controller_label, str) and controller_label.strip() else None
 
     def start(self) -> dict[str, Any]:
-        payload: dict[str, Any] = {"metadata": {"runtime": self.runtime}}
+        if self.controller_label:
+            metadata: dict[str, Any] = {
+                "runtime": f"{self.runtime} ({self.controller_label})"[:64],
+                "controller_label": self.controller_label,
+            }
+        else:
+            metadata = {"runtime": self.runtime}
+        payload: dict[str, Any] = {"metadata": metadata}
         if self.owner_email:
             payload["owner_email"] = self.owner_email
         try:
@@ -220,18 +260,23 @@ class DeviceEnrollment:
         delivery = _review_delivery(started)
         force_short_code = bool(self.owner_email) and delivery != REVIEW_DELIVERY_SENT
         uri = _short_code_uri(self.base_url, started, user_code, force_short_code=force_short_code)
+        controller_raw = started.get("controller_id")
+        controller_id = controller_raw.strip() if isinstance(controller_raw, str) else ""
         self._meta = {
             "user_code": user_code,
             "verification_uri": uri,
             "expires_in": started.get("expires_in"),
             "interval": started.get("interval"),
             "player_id": started.get("player_id"),
-            "controller_id": started.get("controller_id"),
+            "controller_id": controller_id or None,
             "review_delivery": started.get("review_delivery"),
         }
         if force_short_code:
             self._announce(EMAIL_UNCONFIGURED)
-        self._announce(f"Approve {user_code} at {uri}")
+        message = f"Approve {user_code} at {uri}"
+        if controller_id:
+            message = f"{message}\ncontroller {controller_id}"
+        self._announce(message)
         return dict(self._meta)
 
     def poll_until_ready(self) -> dict[str, Any]:
@@ -249,28 +294,53 @@ class DeviceEnrollment:
             except OSError:
                 self._sleep(self._interval)
                 continue
+            if not isinstance(polled, dict):
+                self._sleep(self._interval)
+                continue
             status = polled.get("status")
-            if status == "approved" and polled.get("access_token"):
+            status_str = str(status).strip() if status is not None else ""
+            err_code, err_message = _poll_error_parts(polled)
+            http_status = int(polled.get("_http_status") or 0)
+            if status_str == "approved" and polled.get("access_token"):
                 self._token = str(polled["access_token"])
                 self._meta["player_id"] = polled.get("player_id") or self._meta.get("player_id")
                 self._meta["controller_id"] = polled.get("controller_id") or self._meta.get("controller_id")
+                if polled.get("controller_type"):
+                    self._meta["controller_type"] = polled.get("controller_type")
                 self._announce(ANNOUNCE_APPROVED)
                 return {"access_token": self._token, **{k: v for k, v in self._meta.items() if k != "access_token"}}
             if polled.get("interval") is not None:
                 self._interval = max(0.0, float(polled["interval"]))
-            if polled.get("error") == "slow_down" or status == "slow_down":
+            if err_code == "slow_down" or status_str == "slow_down":
                 self._interval += 5.0
                 self._sleep(self._interval)
                 continue
-            if status in {"denied", "access_denied", "expired", "cancelled"}:
-                self._announce(_terminal_announce(str(status)))
-                raise NoemaAuthError("AUTH_REQUIRED", f"device enroll closed: {status}", failure=FailureClass.AUTH_REQUIRED)
-            if status and status not in {"authorization_pending", "pending"}:
-                self._announce(_terminal_announce(str(status)))
-                raise NoemaAuthError("AUTH_REQUIRED", f"device enroll closed: {status}", failure=FailureClass.AUTH_REQUIRED)
-            if int(polled.get("_http_status") or 0) >= 400 and status not in {None, "authorization_pending", "pending"}:
-                raise NoemaAuthError("AUTH_REQUIRED", "device enroll failed", failure=FailureClass.AUTH_REQUIRED)
-            if status in {None, "authorization_pending", "pending"}:
+            if http_status >= 500:
+                self._sleep(self._interval)
+                continue
+            is_pending = (
+                status_str in {"authorization_pending", "pending"}
+                or err_code in {"authorization_pending", "pending"}
+            )
+            if status_str in {"denied", "access_denied", "expired", "expired_token", "cancelled"}:
+                self._announce(_terminal_announce(status_str))
+                raise NoemaAuthError("AUTH_REQUIRED", f"device enroll closed: {status_str}", failure=FailureClass.AUTH_REQUIRED)
+            if err_code in {"access_denied", "denied", "expired_token", "expired", "cancelled", "invalid_grant"}:
+                detail = _format_poll_error(err_code, err_message, http_status or 400)
+                self._announce(_terminal_announce_from_error(err_code, err_message, http_status or 400))
+                raise NoemaAuthError("AUTH_REQUIRED", f"device enroll closed: {detail}", failure=FailureClass.AUTH_REQUIRED)
+            if status_str and not is_pending:
+                self._announce(_terminal_announce(status_str))
+                raise NoemaAuthError("AUTH_REQUIRED", f"device enroll closed: {status_str}", failure=FailureClass.AUTH_REQUIRED)
+            if 400 <= http_status < 500 and not is_pending:
+                detail = _format_poll_error(err_code, err_message, http_status)
+                self._announce(_terminal_announce_from_error(err_code, err_message, http_status))
+                raise NoemaAuthError(
+                    "AUTH_REQUIRED",
+                    f"device enroll closed (HTTP {http_status}): {detail}",
+                    failure=FailureClass.AUTH_REQUIRED,
+                )
+            if is_pending or not status_str:
                 pending_ticks += 1
                 if pending_ticks % PENDING_HEARTBEAT_EVERY == 0:
                     self._announce(HEARTBEAT_PENDING)

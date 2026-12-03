@@ -1,6 +1,8 @@
 """Local Controller config. No Admin secrets.
 
-Unix default: ~/.config/noema/  mode 0600.
+Unix default: ~/.config/noema/ mode 0700 and credential.json mode 0600.
+Platforms without os.fchmod still write the file. tempfile.mkstemp is
+already user-private there, so a missing fchmod must not abort the write.
 """
 
 from __future__ import annotations
@@ -10,6 +12,8 @@ import os
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
+
+from noema_client.errors import FailureClass, NoemaError
 
 DEFAULT_SERVER = "https://noema.guru"
 
@@ -39,6 +43,37 @@ class StoredCredential:
         return "StoredCredential(<redacted>)"
 
 
+def ensure_config_dir_writable(directory: Path | None = None) -> Path:
+    """Create the config directory and prove this process can write a file there.
+
+    Call this before requesting a device code or polling the token endpoint.
+    A later write failure would otherwise burn a human approval that can no
+    longer be stored.
+    """
+    path = directory or config_dir()
+    probe: str | None = None
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        fd, probe = tempfile.mkstemp(prefix=".noema-write.", dir=path)
+        os.close(fd)
+    except OSError as exc:
+        raise NoemaError(
+            "CONFIG_NOT_WRITABLE",
+            (
+                f"Config directory is not writable: {path}. "
+                "Fix it before running noema connect so a human approval is not consumed."
+            ),
+            failure=FailureClass.STORE_UNAVAILABLE,
+        ) from exc
+    finally:
+        if probe is not None:
+            try:
+                os.unlink(probe)
+            except OSError:
+                pass
+    return path
+
+
 def _private_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -47,12 +82,17 @@ def _private_write(path: Path, text: str) -> None:
         pass
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
     tmp = Path(tmp_name)
+    fd_owned = True
     try:
-        try:
-            os.fchmod(fd, 0o600)
-        except OSError:
-            pass
+        # Windows CPython has no os.fchmod. AttributeError is not an OSError,
+        # and letting it escape drops a credential after the device code is redeemed.
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(fd, 0o600)
+            except (OSError, AttributeError):
+                pass
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            fd_owned = False
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
@@ -66,10 +106,11 @@ def _private_write(path: Path, text: str) -> None:
         except OSError:
             pass
     except Exception:
-        try:
-            os.close(fd)
-        except OSError:
-            pass
+        if fd_owned:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         try:
             tmp.unlink()
         except OSError:

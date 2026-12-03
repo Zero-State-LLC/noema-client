@@ -127,6 +127,7 @@ class FakeNoema:
                 "expires_in": 600,
                 "interval": 0,
                 "status": "authorization_pending",
+                "controller_id": "ctrl.device.fixture",
             }
             if body.get("owner_email"):
                 rec["owner_email"] = body.get("owner_email")

@@ -253,8 +253,12 @@ def test_cli_email_unconfigured_keeps_short_code_and_hides_secrets(tmp_path: Pat
         assert EMAIL_UNCONFIGURED in out
         assert "7KMP-41QZ" in out
         assert "Approve this agent" in out
+        assert "Controller: ctrl.device.fixture (check this matches the approval page)" in out
+        assert out.index("7KMP-41QZ") < out.index("ctrl.device.fixture")
         assert ANNOUNCE_APPROVED in out
         assert "Waiting for approval" in out
+        assert "Controller: ctrl.fixture" in out
+        assert "Player: player.fixture" in out
         _assert_no_secrets(out)
     finally:
         httpd.shutdown()

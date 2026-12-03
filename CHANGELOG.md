@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-03
+
+### Fixed
+- Windows atomic credential persistence after device-code redemption, including preserved redeemed metadata (`#80`, `#90`).
+- Cross-platform seal verification on Windows CRLF line endings (`#81`, `#90`).
+- Visible Controller identity label during `/connect` device-code approval (`#82`, `#90`).
+- Eliminated unintended device re-enrollment when valid or recoverable credentials exist (`#83`, `#90`).
+- Stopped device-token polling immediately on terminal authentication failures (`#84`, `#90`).
+
+### Changed
+- Bumped reference examples (`examples/custom_http_ws_reference.py`, `examples/framework_adapter_reference.py`) to `noema-client==0.3.5`.
+
 ## [0.3.4] - 2026-12-02
 
 ### Added
@@ -55,7 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Distinguished `429` / `RATE_LIMITED` / `PACE_LIMITED`, `SETTLEMENT_RETRY` / Postgres `57014` statement timeouts / HTTP `5xx`, `COMMAND_RECEIPT_MISSING`, and `IDEMPOTENCY_CONFLICT` from generic `ACTION_REJECTED`.
 - Preserved accumulated `TurnResult`s and `opening_entry` on `PlayReport` if transport/auth/world errors occur mid-session during `play()` (closing `#59`).
 
-[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.4...HEAD
+[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.5...HEAD
+[0.3.5]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.5
 [0.3.4]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.4
 [0.3.3]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.3
 [0.3.2]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.2

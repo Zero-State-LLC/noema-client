@@ -1,4 +1,4 @@
-"""PSR-1 framework-adapter reference Controller (noema-client==0.3.4).
+"""PSR-1 framework-adapter reference Controller (noema-client==0.3.5).
 
 Complements examples/custom_http_ws_reference.py so PSR-1 (#422) cohorts span
 both integration styles (`framework-adapter` and `custom-http-ws`).
@@ -16,7 +16,7 @@ def build_framework_adapter_receipt(
     controller_id: str,
     player_id: str,
     worker_version_id: str,
-    client_version: str = "noema-client==0.3.4",
+    client_version: str = "noema-client==0.3.5",
     world_id: str = "world.perihelion-reach-3",
 ) -> dict[str, Any]:
     """Emit a schema-aligned `psr1_tier3_enrollment` receipt for a framework-adapter Controller."""

@@ -13,7 +13,9 @@ import pytest
 from noema_client.adapters.scripted import FirstValidAffordanceAdapter
 from noema_client.errors import FailureClass
 from noema_client.policy import ClientPolicy
+from noema_client.protocol import WebSocketGateway
 from noema_client.runner import Runner, proposal_fingerprint
+from noema_client.transport import HttpGateway
 from noema_client.types import ActionProposal, CommandResult, StopReason
 
 BAD_HARVEST = {
@@ -305,3 +307,105 @@ def test_depleting_node_no_longer_ends_the_session_at_turn_six():
     assert all(t.ok for t in turns[4:]), "the session continues on another affordance"
     assert not any(t.stopped for t in turns)
     assert runner.breaker.tripped is False
+
+
+@pytest.mark.parametrize("transport", ["http", "websocket"])
+@pytest.mark.parametrize(
+    ("refusal_detail", "refusal_changes", "refresh_changes", "expected"),
+    [
+        ("That route is restricted.", {}, {}, "That route is restricted."),
+        ("There is no exit east from here.", {}, {}, "That route is unavailable."),
+        ("That route is restricted.", {"player_id": "player.other"}, {}, "You look around."),
+        ("That route is restricted.", {"world_name": "Other"}, {}, "You look around."),
+        ("That route is restricted.", {"genesis_id": "genesis.other"}, {}, "You look around."),
+        ("That route is restricted.", {"cycle": 4}, {}, "You look around."),
+        ("That route is restricted.", {"sequence": 9}, {}, "You look around."),
+        ("That route is restricted.", {}, {"cycle": 6}, "You look around."),
+        ("That route is restricted.", {"sequence": 10}, {"sequence": 11}, "That route is restricted."),
+        ("That route is restricted.", {}, {"location": {"room_id": "room.spoke"}}, "You look around."),
+        ("That route is restricted.", {}, {"genesis_id": "genesis.other"}, "You look around."),
+        ("Unexpected unscoped text.", {}, {}, "You look around."),
+    ],
+)
+def test_rejected_move_informs_next_decision_without_replacing_canonical_observation(
+    transport, refusal_detail, refusal_changes, refresh_changes, expected, monkeypatch
+):
+    observation = _observation()
+    observation.update(
+        identity_schema="noema.observation-identity/1",
+        world_id="world.test",
+        world_name="Test World",
+        genesis_id="genesis.test",
+        player_id="player.test",
+        controller_id="controller.test",
+        profile="hosted",
+        protocol="agent-protocol/v1",
+        in_world=True,
+        cycle=5,
+        sequence=10,
+        budgets={"energy": 20},
+    )
+    observation["location"]["room_id"] = "room.anchor"
+    contexts = []
+    commands = []
+
+    class Adapter:
+        def decide(self, context):
+            contexts.append(context["canonical"])
+            return ActionProposal("MOVE", target_id="east") if len(contexts) == 1 else None
+
+    class FixtureToken:
+        def reveal(self):
+            return "fixture"
+
+    def response(body):
+        command = body["command"]
+        commands.append(command)
+        if command == "MOVE":
+            assert body["arguments"] == {"direction": "east"}
+            return {
+                "ok": False,
+                "settled": False,
+                "error": {"code": "MOVE_REJECTED"},
+                "observation": {
+                    "world_name": observation["world_name"],
+                    "player_id": observation["player_id"],
+                    "location": observation["location"],
+                    "in_world": True,
+                    "consequence": refusal_detail,
+                    "cycle": 5,
+                    "sequence": 999,
+                    "budgets": {"energy": 0},
+                    **refusal_changes,
+                },
+            }
+        assert command == "OBSERVE"
+        return {"ok": True, "observation": {**observation, "consequence": "You look around.", **refresh_changes}}
+
+    if transport == "http":
+        def http(_method, _url, body, _token, headers=None):
+            return {**response(body), "_http_status": 200}
+
+        gateway = HttpGateway("http://example.invalid", FixtureToken(), http=http)
+    else:
+        gateway = WebSocketGateway("ws://example.invalid", FixtureToken())
+        monkeypatch.setattr(gateway, "_ws", object())
+        monkeypatch.setattr(gateway, "_rpc", lambda frame: {"type": "ACT_RESULT", "body": response(frame["body"])})
+
+    runner = Runner(gateway, Adapter())
+    runner.ingest(observation)
+    failed = runner.turn()
+    assert failed.ok is False
+    assert failed.result.settled is False
+    assert failed.result.http_status == (200 if transport == "http" else None)
+    assert failed.result.observation["consequence"] == refusal_detail
+    assert failed.failure == FailureClass.ACTION_REJECTED
+    runner.turn()
+    assert commands == ["MOVE", "OBSERVE"]
+    assert contexts[-1]["last_consequence"] == expected
+    assert contexts[-1]["sequence"] == refresh_changes.get("sequence", 10)
+    assert contexts[-1]["resources"] == {"energy": 20}
+    assert runner.observation.last_consequence == "You look around."
+    assert runner.memory == []
+    runner.turn()
+    assert contexts[-1]["last_consequence"] == "You look around."

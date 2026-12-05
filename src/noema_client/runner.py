@@ -13,9 +13,8 @@ from noema_client.aliases import expand_proposal
 from noema_client.errors import FailureClass, NoemaActionRejected
 from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
-from noema_client.types import ActionProposal, Observation, TurnResult
 from noema_client.transport import CommandTransport
-
+from noema_client.types import ActionProposal, CommandResult, Observation, TurnResult
 
 # Rejections that will repeat for the same proposal against the same
 # observation. Re-selecting one of these is what let a single bad harvest
@@ -90,6 +89,51 @@ def proposal_fingerprint(proposal: ActionProposal | None) -> str:
     return f"{str(proposal.action or '').upper()}|{operation}|{target}"
 
 
+def _move_refusal_feedback(result: CommandResult, before: Observation, after: Observation) -> str | None:
+    """Recover a refusal cue without adopting the partial failure observation."""
+    if result.failure != FailureClass.ACTION_REJECTED or (result.error or {}).get("code") != "MOVE_REJECTED":
+        return None
+    rejected = result.observation or {}
+    location = rejected.get("location")
+    if rejected.get("in_world") is not True or not isinstance(location, dict):
+        return None
+    room = (before.location or {}).get("room_id")
+    if not room or room != location.get("room_id") or room != (after.location or {}).get("room_id"):
+        return None
+    if after.in_world is False:
+        return None
+
+    # The Gateway's partial failure observation has a Player and world name.
+    # Match those to this session and check any additional identity it supplies.
+    scope = (
+        ("player_id", before.self_id, after.self_id),
+        ("world_name", before.world, after.world),
+    )
+    for key, expected, current in scope:
+        if not expected or rejected.get(key) != expected or current != expected:
+            return None
+    for key in ("identity_schema", "world_id", "genesis_id", "controller_id", "profile", "protocol"):
+        if (key in rejected and rejected[key] != before.raw.get(key)) or before.raw.get(key) != after.raw.get(key):
+            return None
+    failed_cycle = rejected.get("cycle")
+    failed_sequence = rejected.get("sequence")
+    if (
+        type(failed_cycle) is not int or type(failed_sequence) is not int
+        or (before.cycle is not None and before.cycle > failed_cycle)
+        or (before.sequence is not None and before.sequence > failed_sequence)
+        # Other Players can advance the sequence while the room and cycle stay the same.
+        or (after.cycle is not None and after.cycle > failed_cycle)
+    ):
+        return None
+
+    detail = rejected.get("consequence")
+    if detail == "That route is restricted.":
+        return detail
+    if isinstance(detail, str) and (detail == "That route is unavailable." or detail.startswith("There is no exit ")):
+        return "That route is unavailable."
+    return None
+
+
 class Adapter(Protocol):
     def decide(self, context: dict[str, Any]) -> ActionProposal | None: ...
 
@@ -145,8 +189,10 @@ class Runner:
         self.avoid: dict[str, str] = {}
         self._refreshed: set[str] = set()
         self.last_stop_detail: str | None = None
+        self._pending_move_refusal: str | None = None
 
     def ingest(self, payload: dict[str, Any] | None, *, consequence: Any = None, world_status: str | None = None) -> Observation:
+        self._pending_move_refusal = None
         if world_status:
             self.world_status = world_status
         elif payload and isinstance(payload.get("world_status"), str):
@@ -203,6 +249,9 @@ class Runner:
                 return TurnResult(ok=False, stopped=True, reason=self.breaker.reason)
         obs = self.observation or to_observation({}, world_status=self.world_status)
         context = prepare_context(obs, self.memory, self.policy, avoid=dict(self.avoid))
+        if self._pending_move_refusal is not None:
+            context["canonical"]["last_consequence"] = self._pending_move_refusal
+            self._pending_move_refusal = None
         assert "access_token" not in json_blob(context)
         proposal = self.adapter.decide(context)
         if proposal is None:
@@ -254,6 +303,7 @@ class Runner:
                 self.breaker.trip("WORLD_INCIDENT")
         elif not result.ok:
             code = (result.error or {}).get("code") or "rejected"
+            before_refresh = self.observation
             self.breaker.record_failure(code)
             self.last_stop_detail = code
             fingerprint = proposal_fingerprint(proposal)
@@ -270,6 +320,8 @@ class Runner:
             ):
                 self._refreshed.add(fingerprint)
                 self._refresh_observation()
+            if validated.command == "MOVE" and before_refresh is not None and self.observation is not None:
+                self._pending_move_refusal = _move_refusal_feedback(result, before_refresh, self.observation)
         else:
             self.breaker.record_success()
             self._refreshed.clear()

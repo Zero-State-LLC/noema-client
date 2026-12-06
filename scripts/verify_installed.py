@@ -15,11 +15,11 @@ import importlib.util
 import io
 import json
 import os
-from pathlib import Path
 import stat
 import sys
 import tempfile
 import zipfile
+from pathlib import Path
 
 
 class VerificationError(RuntimeError):

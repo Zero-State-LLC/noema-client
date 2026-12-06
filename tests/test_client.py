@@ -4,19 +4,19 @@ import json
 from pathlib import Path
 
 import pytest
+from fake_server import FakeNoema, serve_fake
+from fake_ws import FakeWsServer
 
 from noema_client import ActionProposal, NoemaActionRejected, NoemaClient, NoemaError, NoemaSealError
 from noema_client.auth import DeviceEnrollment
 from noema_client.cli import main as cli_main
-from noema_client.config import load_credential, save_credential, StoredCredential
+from noema_client.config import StoredCredential, load_credential, save_credential
 from noema_client.discovery import parse_discovery
 from noema_client.errors import NoemaAuthError
 from noema_client.isolated import admit_isolated_world_id, is_isolated_world
 from noema_client.policy import ClientPolicy
 from noema_client.seal import refused_play_flag, resolve_seal, sealed_prompt_hash
 from noema_client.transport import default_http
-from fake_server import FakeNoema, serve_fake
-from fake_ws import FakeWsServer
 
 
 def test_discovery_parse():

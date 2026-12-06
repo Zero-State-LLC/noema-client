@@ -1,6 +1,6 @@
 from noema_client.actions import validate_proposal
-from noema_client.affordances import arguments_from_affordance, parse_affordances, proposal_from_affordance
 from noema_client.adapters.scripted import FirstValidAffordanceAdapter
+from noema_client.affordances import arguments_from_affordance, parse_affordances, proposal_from_affordance
 from noema_client.policy import ClientPolicy
 from noema_client.types import ActionProposal, Observation
 

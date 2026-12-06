@@ -9,7 +9,7 @@ from noema_client.acceptance import (
 )
 from noema_client.cli import main
 from noema_client.client import NoemaClient
-from noema_client.types import Affordance, CommandResult, Observation
+from noema_client.types import ActionProposal, Affordance, CommandResult, Observation
 
 WORLD = "world.perihelion-reach-3"
 RUN = "roadmap-579-a"
@@ -39,22 +39,28 @@ def result(
 class StubClient:
     server = "https://noema.guru"
 
-    def __init__(self, *, cargo: bool = True, constructed: bool = True) -> None:
+    def __init__(
+        self, *, cargo: bool = True, constructed: bool = True, harvest: CommandResult | None = None
+    ) -> None:
         self.cargo = cargo
         self.constructed = constructed
-        self.calls: list[tuple] = []
-
-    def observe(self) -> Observation:
-        return Observation(
+        self.harvest = harvest
+        self.observation = Observation(
             world=WORLD,
             sequence=10,
             affordances=[Affordance(action="HARVEST", target_id="entity.salvage-cache")],
         )
+        self.calls: list[tuple] = []
 
-    def act(self, proposal, *, idempotency_key=None, request_id=None):
+    def observe(self) -> Observation:
+        return self.observation
+
+    def act(
+        self, proposal: ActionProposal, *, idempotency_key: str | None = None, request_id: str | None = None
+    ) -> CommandResult:
         self.calls.append((proposal, idempotency_key, request_id))
         if proposal.action == "HARVEST":
-            return result(sequence=11, cargo=self.cargo)
+            return self.harvest or result(sequence=11, cargo=self.cargo)
         return result(sequence=12, constructed=self.constructed)
 
 
@@ -104,7 +110,7 @@ def test_gate_requires_exact_production_host():
 def test_acceptance_runs_harvest_then_construct_with_stable_retry_keys():
     client = StubClient()
     output = run_materials_acceptance(
-        client,  # type: ignore[arg-type]
+        client,
         ready=ready(),
         world_id=WORLD,
         ack=f"MUTATE {WORLD}",
@@ -133,7 +139,7 @@ def test_acceptance_runs_harvest_then_construct_with_stable_retry_keys():
 def test_acceptance_accepts_nested_production_ready_world():
     client = StubClient()
     output = run_materials_acceptance(
-        client,  # type: ignore[arg-type]
+        client,
         ready=production_ready(),
         world_id=WORLD,
         ack=f"MUTATE {WORLD}",
@@ -154,10 +160,9 @@ def test_acceptance_refuses_stock_below_construct_cargo_requirement():
             }
         ]
     }
-    client.observe = lambda: observed  # type: ignore[method-assign]
     with pytest.raises(AcceptanceError, match="HARVEST_STOCK_INSUFFICIENT"):
         run_materials_acceptance(
-            client,  # type: ignore[arg-type]
+            client,
             ready=ready(),
             world_id=WORLD,
             ack=f"MUTATE {WORLD}",
@@ -170,7 +175,7 @@ def test_acceptance_stops_before_construct_without_cargo_receipt():
     client = StubClient(cargo=False)
     with pytest.raises(AcceptanceError, match="CARGO_NOT_OBSERVED"):
         run_materials_acceptance(
-            client,  # type: ignore[arg-type]
+            client,
             ready=ready(),
             world_id=WORLD,
             ack=f"MUTATE {WORLD}",
@@ -180,21 +185,10 @@ def test_acceptance_stops_before_construct_without_cargo_receipt():
 
 
 def test_acceptance_accepts_canonical_storage_delta_as_cargo_evidence():
-    client = StubClient(cargo=False)
-    observed = client.observe()
-    observed.resources = {"storage": 16}
-    client.observe = lambda: observed  # type: ignore[method-assign]
-    original_act = client.act
-
-    def act(proposal, *, idempotency_key=None, request_id=None):
-        if proposal.action == "HARVEST":
-            client.calls.append((proposal, idempotency_key, request_id))
-            return result(sequence=11, storage=11)
-        return original_act(proposal, idempotency_key=idempotency_key, request_id=request_id)
-
-    client.act = act  # type: ignore[method-assign]
+    client = StubClient(cargo=False, harvest=result(sequence=11, storage=11))
+    client.observe().resources = {"storage": 16}
     output = run_materials_acceptance(
-        client,  # type: ignore[arg-type]
+        client,
         ready=ready(),
         world_id=WORLD,
         ack=f"MUTATE {WORLD}",
@@ -208,7 +202,7 @@ def test_acceptance_fails_closed_without_construct_receipt():
     client = StubClient(constructed=False)
     with pytest.raises(AcceptanceError, match="ENTITY_RECEIPT_MISSING"):
         run_materials_acceptance(
-            client,  # type: ignore[arg-type]
+            client,
             ready=ready(),
             world_id=WORLD,
             ack=f"MUTATE {WORLD}",

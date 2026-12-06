@@ -2,7 +2,7 @@
 import pytest
 
 from noema_client.client import NoemaClient
-from noema_client.config import StoredCredential, save_credential, load_credential
+from noema_client.config import StoredCredential, load_credential, save_credential
 from noema_client.discovery import Discovery
 from noema_client.errors import NoemaAuthError, NoemaProtocolError
 
@@ -80,7 +80,7 @@ def test_same_origin_websocket_preserves_resume(tmp_path, endpoint):
 
 
 def test_environment_server_does_not_rebind_legacy_disk_token(tmp_path, monkeypatch):
-    from noema_client.config import credential_path, DEFAULT_SERVER
+    from noema_client.config import DEFAULT_SERVER, credential_path
     credential_path(tmp_path).write_text('{"access_token": "legacy-synthetic"}')
     monkeypatch.setenv("NOEMA_SERVER", "https://other.example")
     assert load_credential(tmp_path).server == DEFAULT_SERVER

@@ -1,10 +1,10 @@
 """Install the source-checkout skill separately from the Python client."""
 import argparse
 import os
-from pathlib import Path
 import shutil
 import stat
 import tempfile
+from pathlib import Path
 
 
 def reject_symlinks(path):

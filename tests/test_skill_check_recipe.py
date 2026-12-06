@@ -1,8 +1,8 @@
 """Exercise the published shell recipe without installing packages in unit tests."""
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 import pytest
 

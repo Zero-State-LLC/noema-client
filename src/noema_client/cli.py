@@ -8,8 +8,8 @@ import sys
 from pathlib import Path
 
 from noema_client._version import __version__
-from noema_client.aliases import apply_alias_command, parse_alias_command
 from noema_client.acceptance import AcceptanceError, run_materials_acceptance, validate_materials_gate
+from noema_client.aliases import apply_alias_command, parse_alias_command
 from noema_client.client import NoemaClient, PlayBoundsError, validate_play_bounds
 from noema_client.config import load_aliases, save_aliases
 from noema_client.errors import NoemaActionRejected, NoemaError

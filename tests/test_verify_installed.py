@@ -3,13 +3,13 @@ import ast
 import hashlib
 import importlib.util
 import json
-from pathlib import Path
 import py_compile
 import shutil
 import socket
 import subprocess
 import sys
 import zipfile
+from pathlib import Path
 
 import pytest
 

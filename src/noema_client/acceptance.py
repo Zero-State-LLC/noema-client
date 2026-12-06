@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
-from noema_client.client import NoemaClient
 from noema_client.types import ActionProposal, CommandResult, Observation
 
 PRODUCTION_SERVER = "https://noema.guru"
@@ -20,6 +19,22 @@ CONSTRUCT_CARGO = {
     "defensive_work": 4,
     "archive_annex": 4,
 }
+
+
+class AcceptanceClient(Protocol):
+    """What an acceptance run needs from a client. NoemaClient satisfies it."""
+
+    server: str
+
+    def observe(self) -> Observation: ...
+
+    def act(
+        self,
+        proposal: ActionProposal,
+        *,
+        idempotency_key: str | None = None,
+        request_id: str | None = None,
+    ) -> CommandResult: ...
 
 
 @dataclass(frozen=True)
@@ -100,7 +115,7 @@ def _ready_world(ready: dict[str, Any]) -> dict[str, Any]:
 
 
 def run_materials_acceptance(
-    client: NoemaClient,
+    client: AcceptanceClient,
     *,
     ready: dict[str, Any],
     world_id: str,

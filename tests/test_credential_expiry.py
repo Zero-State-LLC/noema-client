@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from fake_server import FakeNoema, serve_fake
+
 from noema_client.auth import credential_state
 from noema_client.cli import main as cli_main
 from noema_client.client import NoemaClient

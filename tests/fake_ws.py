@@ -7,7 +7,7 @@ from typing import Any
 
 
 class FakeSocket:
-    def __init__(self, server: "FakeWsServer") -> None:
+    def __init__(self, server: FakeWsServer) -> None:
         self.server = server
         self.closed = False
         self._inbox: list[str] = []

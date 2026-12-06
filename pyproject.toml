@@ -22,7 +22,7 @@ dependencies = []
 
 [project.optional-dependencies]
 ws = ["websockets>=13.0"]
-dev = ["pytest>=8.0", "ruff>=0.6"]
+dev = ["pytest>=8.0", "ruff==0.17.6"]
 
 [project.scripts]
 noema = "noema_client.cli:main"
@@ -50,3 +50,11 @@ norecursedirs = [".git", ".venv", "dist", "build"]
 [tool.ruff]
 line-length = 110
 target-version = "py311"
+extend-exclude = [".agents"]
+
+[tool.ruff.lint]
+# Correctness (E4/E7/E9, F), likely bugs (B), import order (I), modern syntax (UP)
+# and no silent `try: ... except: pass` (S110; use contextlib.suppress or log).
+select = ["E4", "E7", "E9", "F", "B", "I", "UP", "S110"]
+# StrEnum changes str() of members; keep the str+Enum classes as they are.
+ignore = ["UP042"]

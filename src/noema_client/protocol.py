@@ -7,10 +7,12 @@ workers/noema/src/protocol-ws.ts commandFromFrame.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import time
 import uuid
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 from noema_client._version import __version__
@@ -403,8 +405,6 @@ class WebSocketGateway:
 
     def close(self) -> None:
         if self._ws is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._rpc({"protocol": "agent-protocol/v1", "type": "DISCONNECT", "request_id": _rid(), "body": {}})
-            except Exception:
-                pass
         self._quiet_close()

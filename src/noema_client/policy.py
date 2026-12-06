@@ -7,7 +7,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-
 _SHOP_MANAGE_PHASES = frozenset({"stock", "withdraw", "list", "unlist"})
 _TRADE_P2P_PHASES = frozenset({"propose", "accept", "reject", "cancel"})
 _ITEM_OPS = frozenset({"CRAFT", "REFINE", "EQUIP", "UNEQUIP", "USE_ITEM", "SCRAP_ITEM"})

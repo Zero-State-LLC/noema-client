@@ -5,16 +5,19 @@ The model proposes. The client constrains and transports. NOEMA decides.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import os
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from noema_client._version import __version__
 from noema_client.actions import validate_proposal
+from noema_client.adapters.scripted import FirstValidAffordanceAdapter
 from noema_client.aliases import (
     expand_aliases,
     expand_proposal,
@@ -22,7 +25,6 @@ from noema_client.aliases import (
     proposal_from_line,
     should_stop_macro,
 )
-from noema_client.adapters.scripted import FirstValidAffordanceAdapter
 from noema_client.auth import (
     DISCOVERING,
     REQUESTING_DEVICE_CODE,
@@ -56,13 +58,13 @@ from noema_client.errors import (
     NoemaWorldPaused,
     raise_for_failure,
 )
+from noema_client.identity import identity_error
 from noema_client.isolated import (
     ISOLATED_COMMAND_PATH,
     admit_isolated_world_id,
     is_isolated_world,
     require_isolated_admin_header,
 )
-from noema_client.identity import identity_error
 from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
 from noema_client.protocol import WebSocketGateway, derive_ws_url, is_retryable_ws_error
@@ -82,7 +84,6 @@ from noema_client.types import (
 )
 
 
-
 def _origin(url: str, *, websocket: bool = False) -> tuple[str, str, int]:
     """Compare network origins, allowing only the HTTP/WS scheme pairing."""
     parsed = urlparse(url)
@@ -93,6 +94,12 @@ def _origin(url: str, *, websocket: bool = False) -> tuple[str, str, int]:
         raise ValueError("invalid origin")
     port = parsed.port
     return scheme, parsed.hostname.lower(), port if port is not None else (443 if scheme == "https" else 80)
+
+
+def _close_quietly(gateway: CommandTransport) -> None:
+    """Close a gateway that is being discarded. A failed close must not replace the caller's outcome."""
+    with contextlib.suppress(Exception):
+        gateway.close()
 
 
 def _same_origin(server: str, destination: str, *, websocket: bool = False) -> bool:
@@ -331,10 +338,7 @@ class NoemaClient:
                 announce(f"Stored credential is {state}. Starting device enrollment.")
             announce(REQUESTING_DEVICE_CODE)
         if self._gateway is not None:
-            try:
-                self._gateway.close()
-            except Exception:
-                pass
+            _close_quietly(self._gateway)
             self._gateway = None
         self.session.connected = False
         # Verify the config directory is writable before starting device enrollment
@@ -1050,13 +1054,10 @@ class NoemaClient:
         if isinstance(prev_gw, (HttpGateway, WebSocketGateway)):
             prev_seq = getattr(prev_gw, "_action_seq", 0)
             self._gateway = None
-            try:
-                prev_gw.close()
-            except Exception:
-                pass
+            _close_quietly(prev_gw)
             self._bind_gateway(updated)
             if self._gateway is not None and hasattr(self._gateway, "_action_seq"):
-                setattr(self._gateway, "_action_seq", prev_seq)
+                self._gateway._action_seq = prev_seq
         self.telemetry.record(event="rotate_token", rotated=bool(payload.get("rotated", True)))
         return updated
 
@@ -1073,10 +1074,7 @@ class NoemaClient:
             gw = self._gateway
             self._gateway = None
             if gw is not None:
-                try:
-                    gw.close()
-                except Exception:
-                    pass
+                _close_quietly(gw)
             self.session.connected = False
             clear_credential(self.config_home)
             self._credential = None
@@ -1093,10 +1091,7 @@ class NoemaClient:
         gw = self._gateway
         self._gateway = None
         if gw is not None:
-            try:
-                gw.close()
-            except Exception:
-                pass
+            _close_quietly(gw)
         if forget:
             clear_credential(self.config_home)
             self._credential = None

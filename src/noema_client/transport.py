@@ -12,7 +12,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from typing import Any, Callable, Protocol
+from collections.abc import Callable
+from typing import Any, Protocol
 
 from noema_client._version import __version__
 from noema_client.errors import FailureClass

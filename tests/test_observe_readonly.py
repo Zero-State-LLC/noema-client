@@ -1,12 +1,12 @@
 import pytest
+from test_observation_identity import payload
 
 from noema_client import NoemaClient
+from noema_client.auth import StaticTokenProvider
 from noema_client.config import StoredCredential, save_credential
 from noema_client.errors import FailureClass, NoemaAuthError, NoemaError, NoemaProtocolError
 from noema_client.observations import to_observation
 from noema_client.transport import HttpGateway
-from noema_client.auth import StaticTokenProvider
-from test_observation_identity import payload
 
 
 def make_client(tmp_path, data):
@@ -201,6 +201,7 @@ def test_previously_bound_identity_cannot_rebind_even_when_not_strict(tmp_path, 
 @pytest.mark.parametrize("code", ["NOT_AUTHORIZED", "AUTH_REQUIRED", "TOKEN_EXPIRED", "TOKEN_REVOKED"])
 def test_websocket_terminal_auth_no_reconnect(tmp_path, code):
     from fake_ws import FakeWsServer
+
     from noema_client.protocol import WebSocketGateway
 
     class Denied(FakeWsServer):
@@ -237,6 +238,7 @@ def test_websocket_terminal_auth_no_reconnect(tmp_path, code):
 @pytest.mark.parametrize("envelope", ["ERROR", "OBSERVE"])
 def test_websocket_auth_failure_classified_without_retry(tmp_path, code, envelope):
     from fake_ws import FakeWsServer
+
     from noema_client.protocol import WebSocketGateway
 
     class Denied(FakeWsServer):

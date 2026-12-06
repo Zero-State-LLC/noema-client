@@ -12,6 +12,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e ".[dev]"
+      - run: python -m ruff check .
       - run: python -m pytest -q
       - run: python -m pip install build && python -m build
       - run: python -c "from noema_client import NoemaClient; print(NoemaClient.__name__)"

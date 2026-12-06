@@ -286,7 +286,7 @@ def emit_psr1_enrollment_receipt(
 
     receipt: dict[str, Any] = {
         "receipt_type": "psr1_tier3_enrollment",
-        "recorded_at": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "recorded_at": datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "operator_tier": 3,
         "operator_org": operator_org_clean,
         "server_origin": normalized_origin,

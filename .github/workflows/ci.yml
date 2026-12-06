@@ -16,3 +16,13 @@ jobs:
       - run: python -m pytest -q
       - run: python -m pip install build && python -m build
       - run: python -c "from noema_client import NoemaClient; print(NoemaClient.__name__)"
+  ws-extra:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[ws,dev]"
+      - run: python -c "import websockets; from websockets.sync.client import connect; print(websockets.__version__, connect.__name__)"
+      - run: python -m pytest -q tests/test_client.py tests/test_transport_security.py tests/test_play_stop_reasons.py tests/test_v032_wire_parity.py

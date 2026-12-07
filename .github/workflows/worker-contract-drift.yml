@@ -29,8 +29,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Pinned Zero-State-LLC/Noema commit (Noema main d32a7a83 after #1129, 68 affordance templates).
-  PINNED_WORKER_COMMIT: "d32a7a831dbf79a8a476d09db974cac27e45190d"
+  # Pinned Zero-State-LLC/Noema commit (Noema main a0e24190 after #1151, 68 affordance templates).
+  PINNED_WORKER_COMMIT: "a0e241901d5a1420685ed08aaf5cd3c88361b7f5"
 
 jobs:
   contract:

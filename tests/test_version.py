@@ -28,7 +28,7 @@ def test_package_metadata_derives_version_from_authoritative_module():
 
 
 def test_installed_and_generated_metadata_match_authoritative_version():
-    assert __version__ == "0.3.5"
+    assert __version__ == "0.3.6"
     assert version("noema-client") == __version__
     assert metadata("noema-client")["Version"] == __version__
     package_info = (Path(__file__).parents[1] / "src/noema_client.egg-info/PKG-INFO").read_text()

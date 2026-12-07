@@ -358,7 +358,11 @@ class NoemaClient:
             owner_email=owner_email,
             controller_label=controller_label,
         )
-        meta = enrollment.start(appearance=validated_appearance)
+        meta = (
+            enrollment.start(appearance=validated_appearance)
+            if validated_appearance is not None
+            else enrollment.start()
+        )
         redeemed = enrollment.poll_until_ready()
         token = enrollment.reveal()
         self.telemetry.remember_secret(token)

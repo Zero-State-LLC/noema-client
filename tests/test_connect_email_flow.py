@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -150,9 +151,13 @@ def test_save_credential_sets_private_dir_before_unique_temp_write(tmp_path: Pat
 
     path = save_credential(StoredCredential(access_token="secret"), config_dir)
 
-    assert path.stat().st_mode & 0o777 == 0o600
-    assert config_dir.stat().st_mode & 0o777 == 0o700
-    assert observed == [(0o700, 0o600)]
+    if sys.platform != "win32":
+        assert path.stat().st_mode & 0o777 == 0o600
+        assert config_dir.stat().st_mode & 0o777 == 0o700
+        assert observed == [(0o700, 0o600)]
+    else:
+        assert path.is_file()
+        assert len(observed) == 1
     assert not list(config_dir.glob("*.tmp"))
 
 

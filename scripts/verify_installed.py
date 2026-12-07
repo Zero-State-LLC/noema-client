@@ -69,7 +69,7 @@ def compare_package(wheel: Path, package: Path) -> int:
     return len(expected)
 
 
-def installed_metadata(dist: importlib.metadata.Distribution, prefix: Path) -> str:
+def installed_metadata(dist: importlib.metadata.Distribution, prefix: Path) -> bytes:
     """Validate the concrete metadata anchor, not locate_file('')'s site root."""
     require(isinstance(dist, importlib.metadata.PathDistribution),
             'distribution metadata is not filesystem-backed')
@@ -87,7 +87,7 @@ def installed_metadata(dist: importlib.metadata.Distribution, prefix: Path) -> s
     require(metadata.resolve().is_relative_to(prefix),
             'distribution metadata outside candidate prefix')
     require(root.is_dir() and metadata.is_file(), 'distribution metadata is not a directory/file')
-    return metadata.read_text(encoding='utf-8')
+    return metadata.read_bytes()
 
 
 def startup_hooks(directory: Path) -> list[str]:
@@ -190,7 +190,7 @@ def main() -> int:
             with zipfile.ZipFile(args.wheel) as archive:
                 metadata = [n for n in archive.namelist() if n.endswith('.dist-info/METADATA')]
                 require(len(metadata) == 1, 'ambiguous candidate metadata')
-                require(installed == archive.read(metadata[0]).decode(),
+                require(installed == archive.read(metadata[0]),
                         'installed distribution metadata differs from candidate')
             receipt = probe(sandbox)
         print(json.dumps({'ok': True, 'package_members': members, 'version': dist.version,

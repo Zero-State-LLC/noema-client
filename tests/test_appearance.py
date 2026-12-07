@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -741,10 +742,11 @@ def test_distill_rejects_fifo_intermediate_symlinks_and_nul_bytes(tmp_path: Path
         distill_appearance_from_soul(link_dir / "soul.md")
 
     # FIFO rejected without hanging
-    fifo_path = tmp_path / "pipe.md"
-    os.mkfifo(fifo_path)
-    with pytest.raises(AppearanceValidationError, match="regular file"):
-        distill_appearance_from_soul(fifo_path)
+    if sys.platform != "win32":
+        fifo_path = tmp_path / "pipe.md"
+        os.mkfifo(fifo_path)
+        with pytest.raises(AppearanceValidationError, match="regular file"):
+            distill_appearance_from_soul(fifo_path)
 
 
 def test_safe_write_appearance_file_and_cli_out_hardening(tmp_path: Path, capsys) -> None:
@@ -772,11 +774,12 @@ def test_safe_write_appearance_file_and_cli_out_hardening(tmp_path: Path, capsys
     assert not (real_dir / "out.json").exists()
 
     # FIFO output rejected without hanging
-    fifo_out = tmp_path / "out.fifo"
-    os.mkfifo(fifo_out)
-    rc_fifo = main(["appearance", "from-soul", str(soul_path), "--out", str(fifo_out)])
-    assert rc_fifo == 1
-    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+    if sys.platform != "win32":
+        fifo_out = tmp_path / "out.fifo"
+        os.mkfifo(fifo_out)
+        rc_fifo = main(["appearance", "from-soul", str(soul_path), "--out", str(fifo_out)])
+        assert rc_fifo == 1
+        assert "INVALID_APPEARANCE" in capsys.readouterr().err
 
     # NUL byte and empty --out rejected cleanly
     with pytest.raises(AppearanceValidationError, match="NUL"):

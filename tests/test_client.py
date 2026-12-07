@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -69,7 +70,8 @@ def test_refused_play_flags():
 def test_credential_permissions(tmp_path: Path):
     cred = StoredCredential(access_token="secret-token-value", server="https://noema.guru")
     path = save_credential(cred, tmp_path)
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    if sys.platform != "win32":
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
     loaded = load_credential(tmp_path)
     assert loaded and loaded.access_token == "secret-token-value"
     assert "secret-token-value" not in repr(loaded)

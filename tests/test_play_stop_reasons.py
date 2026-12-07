@@ -8,14 +8,23 @@ progress or stops with an explicit, correct reason.
 
 from __future__ import annotations
 
-import pytest
+import copy
+import json
+from pathlib import Path
+from typing import Any
 
+import pytest
+from fake_server import FakeNoema, serve_fake
+from fake_ws import FakeWsServer
+
+from noema_client import NoemaClient
 from noema_client.adapters.scripted import FirstValidAffordanceAdapter
+from noema_client.config import StoredCredential, save_credential
 from noema_client.errors import FailureClass
 from noema_client.policy import ClientPolicy
 from noema_client.protocol import WebSocketGateway
 from noema_client.runner import Runner, proposal_fingerprint
-from noema_client.transport import HttpGateway
+from noema_client.transport import HttpGateway, default_http
 from noema_client.types import ActionProposal, CommandResult, StopReason
 
 BAD_HARVEST = {
@@ -409,3 +418,329 @@ def test_rejected_move_informs_next_decision_without_replacing_canonical_observa
     assert runner.memory == []
     runner.turn()
     assert contexts[-1]["last_consequence"] == "You look around."
+
+
+class _RejectedMoveWorld:
+    """Multi-room stateful fixture for end-to-end play() MOVE_REJECTED tests."""
+
+    def __init__(self, refusal_detail: str) -> None:
+        self.refusal_detail = refusal_detail
+        self.room_id = "room.anchor"
+        self.in_world = False
+        self.cycle = 5
+        self.sequence = 10
+        self.last_consequence = "You look around."
+        self.commands_seen: list[tuple[str, dict[str, Any]]] = []
+
+    def canonical_observation(self, consequence: str | None = None) -> dict[str, Any]:
+        if self.room_id == "room.anchor":
+            location = {
+                "room_id": "room.anchor",
+                "name": "Grid Anchor",
+                "description": "A quiet relay deck.",
+                "exits": [
+                    {"direction": "north", "to_room_id": "room.north"},
+                    {"direction": "south", "to_room_id": "room.south"},
+                ],
+                "entities": [],
+            }
+            affordances = [
+                {
+                    "action": "MOVE",
+                    "verb": "MOVE",
+                    "label": "Move north",
+                    "cmd": "move north",
+                    "target_id": "north",
+                    "direction": "north",
+                    "available": True,
+                },
+                {
+                    "action": "MOVE",
+                    "verb": "MOVE",
+                    "label": "Move south",
+                    "cmd": "move south",
+                    "target_id": "south",
+                    "direction": "south",
+                    "available": True,
+                },
+                {"action": "LOOK", "available": True},
+                {"action": "WAIT", "available": True},
+            ]
+        elif self.room_id == "room.south":
+            location = {
+                "room_id": "room.south",
+                "name": "South Corridor",
+                "description": "A clear transit corridor.",
+                "exits": [{"direction": "east", "to_room_id": "room.east"}],
+                "entities": [],
+            }
+            affordances = [
+                {
+                    "action": "MOVE",
+                    "verb": "MOVE",
+                    "label": "Move east",
+                    "cmd": "move east",
+                    "target_id": "east",
+                    "direction": "east",
+                    "available": True,
+                },
+                {"action": "LOOK", "available": True},
+                {"action": "WAIT", "available": True},
+            ]
+        else:
+            location = {
+                "room_id": "room.east",
+                "name": "East Relay",
+                "description": "An active relay bay.",
+                "exits": [],
+                "entities": [],
+            }
+            affordances = [{"action": "LOOK", "available": True}, {"action": "WAIT", "available": True}]
+        return {
+            "ok": True,
+            "identity_schema": "noema.observation-identity/1",
+            "world_id": "world.test",
+            "world_name": "Perihelion Reach",
+            "genesis_id": "genesis.test",
+            "player_id": "player.fixture",
+            "controller_id": "ctrl.fixture",
+            "profile": "hosted",
+            "protocol": "agent-protocol/v1",
+            "world_status": "ACTIVE",
+            "in_world": self.in_world,
+            "cycle": self.cycle,
+            "sequence": self.sequence,
+            "budgets": {"attention": 8, "energy": 20},
+            "available_actions": ["LOOK", "WAIT", "OBSERVE", "MOVE", "ENTER_WORLD"],
+            "location": location,
+            "affordances": affordances,
+            "consequence": consequence if consequence is not None else self.last_consequence,
+        }
+
+    def partial_failure_observation(self) -> dict[str, Any]:
+        return {
+            "world_name": "Perihelion Reach",
+            "player_id": "player.fixture",
+            "in_world": True,
+            "location": {
+                "room_id": "room.anchor",
+                "name": "Partial Degraded Anchor",
+                "exits": [],
+            },
+            "consequence": self.refusal_detail,
+            "cycle": self.cycle,
+            "sequence": 999,
+            "budgets": {"energy": 0},
+        }
+
+    def execute(self, command: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        cmd = command.upper()
+        args = dict(arguments or {})
+        self.commands_seen.append((cmd, args))
+        if cmd == "ENTER_WORLD":
+            self.in_world = True
+            self.sequence += 1
+            return {
+                "ok": True,
+                "observation": self.canonical_observation("Entered world."),
+                "settled": True,
+                "world_status": "ACTIVE",
+            }
+        if cmd == "OBSERVE":
+            return {
+                "ok": True,
+                "observation": self.canonical_observation("You look around."),
+                "settled": True,
+                "world_status": "ACTIVE",
+            }
+        if cmd == "MOVE":
+            direction = str(args.get("direction") or "").lower()
+            if direction == "north" and self.room_id == "room.anchor":
+                return {
+                    "ok": False,
+                    "settled": False,
+                    "error": {"code": "MOVE_REJECTED", "message": self.refusal_detail},
+                    "observation": self.partial_failure_observation(),
+                    "world_status": "ACTIVE",
+                }
+            if direction == "south" and self.room_id == "room.anchor":
+                self.room_id = "room.south"
+                self.sequence += 1
+                self.last_consequence = "You move south to South Corridor."
+                return {
+                    "ok": True,
+                    "observation": self.canonical_observation(self.last_consequence),
+                    "settled": True,
+                    "world_status": "ACTIVE",
+                }
+            if direction == "east" and self.room_id == "room.south":
+                self.room_id = "room.east"
+                self.sequence += 1
+                self.last_consequence = "You move east to East Relay."
+                return {
+                    "ok": True,
+                    "observation": self.canonical_observation(self.last_consequence),
+                    "settled": True,
+                    "world_status": "ACTIVE",
+                }
+        self.sequence += 1
+        self.last_consequence = "You look around."
+        return {
+            "ok": True,
+            "observation": self.canonical_observation(self.last_consequence),
+            "settled": True,
+            "world_status": "ACTIVE",
+        }
+
+
+class _RejectedMoveHttpServer(FakeNoema):
+    def __init__(self, world: _RejectedMoveWorld) -> None:
+        super().__init__()
+        self.world = world
+
+    def handle(
+        self, method: str, path: str, body: dict[str, Any], headers: dict[str, str]
+    ) -> tuple[int, dict[str, Any]]:
+        if method == "POST" and path == "/v1/command":
+            auth = headers.get("Authorization") or headers.get("authorization") or ""
+            if not auth.startswith("Bearer "):
+                return 401, {"ok": False, "error": {"code": "NOT_AUTHORIZED", "message": "missing bearer"}}
+            seal = headers.get("X-Noema-Seal") or headers.get("x-noema-seal")
+            if seal not in self.accepted_seals:
+                return 403, {"ok": False, "error": {"code": "SEAL_REQUIRED", "message": "seal required"}}
+            command = str(body.get("command") or "").upper()
+            arguments = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
+            return 200, self.world.execute(command, arguments)
+        return super().handle(method, path, body, headers)
+
+
+class _RejectedMoveWsServer(FakeWsServer):
+    def __init__(self, world: _RejectedMoveWorld) -> None:
+        super().__init__()
+        self.world = world
+
+    def handle(self, msg: dict[str, Any], sock: Any) -> dict[str, Any] | None:
+        typ = str(msg.get("type") or "").upper()
+        if typ in {"HELLO", "AUTH", "PING", "DISCONNECT"} or not self.authed:
+            return super().handle(msg, sock)
+        self.frames.append(msg)
+        rid = msg.get("request_id")
+        body = msg.get("body") if isinstance(msg.get("body"), dict) else {}
+        action = body.get("action") if isinstance(body.get("action"), dict) else {}
+        verb = str(action.get("verb") or body.get("command") or typ).upper()
+        if verb == "ACT":
+            verb = "LOOK"
+        arguments = (
+            action.get("parameters")
+            if isinstance(action.get("parameters"), dict)
+            else (body.get("arguments") if isinstance(body.get("arguments"), dict) else {})
+        )
+        self.commands += 1
+        payload = self.world.execute(verb, arguments)
+        return {
+            "protocol": "agent-protocol/v1",
+            "type": "OBSERVE" if verb == "OBSERVE" else "ACT_RESULT",
+            "request_id": rid,
+            "body": payload,
+        }
+
+
+class _RecordingPlayAdapter:
+    """Records exact model contexts and proposals while delegating to FirstValidAffordanceAdapter."""
+
+    def __init__(self) -> None:
+        self.inner = FirstValidAffordanceAdapter()
+        self.contexts: list[dict[str, Any]] = []
+        self.proposals: list[ActionProposal | None] = []
+
+    def decide(self, context: dict[str, Any]) -> ActionProposal | None:
+        self.contexts.append(copy.deepcopy(context))
+        proposal = self.inner.decide(context)
+        self.proposals.append(proposal)
+        return proposal
+
+
+@pytest.mark.parametrize("transport", ["http", "websocket"])
+@pytest.mark.parametrize(
+    "refusal_detail",
+    ["That route is restricted.", "That route is unavailable."],
+)
+def test_play_loop_surfaces_rejected_move_once_and_recovers_without_repeating(
+    transport: str, refusal_detail: str, tmp_path: Path
+):
+    world = _RejectedMoveWorld(refusal_detail)
+    http_server = _RejectedMoveHttpServer(world)
+    origin, httpd, _ = serve_fake(http_server)
+    ws_server = _RejectedMoveWsServer(world) if transport == "websocket" else None
+    client: NoemaClient | None = None
+    try:
+        save_credential(
+            StoredCredential(
+                access_token="tok.fixture-secret",
+                server=origin,
+                player_id="player.fixture",
+                controller_id="ctrl.fixture",
+            ),
+            tmp_path,
+        )
+        client = NoemaClient(
+            server=origin,
+            config_home=tmp_path,
+            http=default_http,
+            transport=transport,
+            ws_connect=ws_server.connect if ws_server is not None else None,
+        )
+        adapter = _RecordingPlayAdapter()
+        report = client.play(max_actions=3, cooldown=0, adapter=adapter, enter=True)
+
+        assert client.session.transport == transport
+        assert report.stop_reason == StopReason.ACTION_BOUND
+        assert report.attempted == 3
+        assert report.succeeded == 2
+        assert report.rejected == 1
+        assert len(report.turns) == 3
+
+        # Turn 1: MOVE north rejected with MOVE_REJECTED + partial failure observation.
+        assert report.turns[0].ok is False
+        assert report.turns[0].stopped is False
+        assert report.turns[0].failure == FailureClass.ACTION_REJECTED
+        assert report.turns[0].proposal is not None
+        assert report.turns[0].proposal.action == "MOVE"
+        assert report.turns[0].proposal.arguments.get("direction") == "north"
+
+        # Turn 2: refusal cue surfaced in canonical.last_consequence without replacing canonical room/exits.
+        turn2_canonical = adapter.contexts[1]["canonical"]
+        assert turn2_canonical["last_consequence"] == refusal_detail
+        assert turn2_canonical["location"]["room_id"] == "room.anchor"
+        assert turn2_canonical["location"]["name"] == "Grid Anchor"
+        assert [ex["direction"] for ex in turn2_canonical["location"]["exits"]] == ["north", "south"]
+        assert turn2_canonical["resources"] == {"attention": 8, "energy": 20}
+        assert turn2_canonical["sequence"] == 11
+
+        assert report.turns[1].ok is True
+        assert report.turns[1].proposal is not None
+        assert report.turns[1].proposal.action == "MOVE"
+        assert report.turns[1].proposal.arguments.get("direction") == "south"
+
+        # Turn 3: one-shot refusal cue cleared and never leaks into Turn 3 context.
+        turn3_canonical = adapter.contexts[2]["canonical"]
+        assert turn3_canonical["last_consequence"] == "You move south to South Corridor."
+        assert turn3_canonical["location"]["room_id"] == "room.south"
+        assert refusal_detail not in json.dumps(adapter.contexts[2])
+        assert report.turns[2].ok is True
+        assert report.turns[2].proposal is not None
+        assert report.turns[2].proposal.arguments.get("direction") != "north"
+
+        # Wire sequence: ENTER_WORLD, OBSERVE, MOVE north (rejected), OBSERVE (refresh), MOVE south, MOVE east.
+        assert world.commands_seen == [
+            ("ENTER_WORLD", {}),
+            ("OBSERVE", {}),
+            ("MOVE", {"direction": "north"}),
+            ("OBSERVE", {}),
+            ("MOVE", {"direction": "south"}),
+            ("MOVE", {"direction": "east"}),
+        ]
+    finally:
+        if client is not None:
+            client.disconnect()
+        httpd.shutdown()

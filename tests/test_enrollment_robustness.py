@@ -51,7 +51,7 @@ def test_private_write_survives_fchmod_attribute_error(tmp_path: Path, monkeypat
     def boom(*_args: object, **_kwargs: object) -> None:
         raise AttributeError("module 'os' has no attribute 'fchmod'")
 
-    monkeypatch.setattr(os, "fchmod", boom)
+    monkeypatch.setattr(os, "fchmod", boom, raising=False)
     path = save_credential(StoredCredential(access_token="tok.fixture-not-a-secret"), tmp_path)
     assert json.loads(path.read_text(encoding="utf-8"))["access_token"] == "tok.fixture-not-a-secret"
 

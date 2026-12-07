@@ -270,7 +270,7 @@ class DeviceEnrollment:
                 failure=FailureClass.AUTH_REQUIRED,
             )
         self._interval = max(0.0, float(started.get("interval") if started.get("interval") is not None else 5))
-        self._deadline = time.time() + max(
+        self._deadline = time.monotonic() + max(
             0.0,
             float(started.get("expires_in") if started.get("expires_in") is not None else 600),
         )
@@ -301,7 +301,7 @@ class DeviceEnrollment:
         if not self._device_code:
             raise NoemaAuthError("AUTH_REQUIRED", "device start required", failure=FailureClass.AUTH_REQUIRED)
         pending_ticks = 0
-        while time.time() <= self._deadline:
+        while time.monotonic() < self._deadline:
             try:
                 polled = self._http(
                     "POST",

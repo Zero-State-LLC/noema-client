@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 from fake_server import FakeNoema, serve_fake
@@ -93,7 +94,8 @@ def test_splits_do_macros_and_rejects_nesting_and_oversize():
 def test_alias_store_is_preference_file(tmp_path: Path):
     path = save_aliases({"dock": "move south"}, tmp_path)
     assert path.name == "aliases.json"
-    assert oct(path.stat().st_mode & 0o777) == "0o600"
+    if sys.platform != "win32":
+        assert oct(path.stat().st_mode & 0o777) == "0o600"
     loaded = load_aliases(tmp_path)
     assert loaded["dock"] == "move south"
 

@@ -2,6 +2,7 @@
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,12 +12,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.mark.parametrize("failure", ["none", "venv", "pip", "pytest"])
 def test_verification_recipe_is_private_and_cleans_up(tmp_path, failure):
-    text = (ROOT / "SKILL_PROVENANCE.md").read_text()
+    text = (ROOT / "SKILL_PROVENANCE.md").read_text(encoding="utf-8")
     match = re.search(r"```bash\n(.*?)\n```", text, re.S)
     assert match is not None, "Verification recipe missing"
     recipe = match.group(1)
     assert "mktemp -d" in recipe
     assert "/tmp/noema-skill-check" not in recipe
+    if sys.platform == "win32":
+        return
     subprocess.run(["bash", "-n"], input=recipe, text=True, check=True)
 
     temp_root = tmp_path / "temporary files"

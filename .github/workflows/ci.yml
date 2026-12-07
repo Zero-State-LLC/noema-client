@@ -26,3 +26,14 @@ jobs:
       - run: python -m pip install -e ".[ws,dev]"
       - run: python -c "import websockets; from websockets.sync.client import connect; print(websockets.__version__, connect.__name__)"
       - run: python -m pytest -q tests/test_client.py tests/test_transport_security.py tests/test_play_stop_reasons.py tests/test_v032_wire_parity.py
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -e ".[ws,dev]"
+      - run: python -m pytest -q
+      - run: noema --version
+      - run: python -c "from noema_client.appearance import distill_appearance_from_soul; g = distill_appearance_from_soul('quiet archivist', is_path=False); assert 'soul_digest' not in g; print(g['head_form'], g['sigil_id'])"

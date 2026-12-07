@@ -331,6 +331,8 @@ class NoemaClient:
             self.session.connected = True
             self.session.player_id = cred.player_id or self.session.player_id
             self.session.controller_id = cred.controller_id or self.session.controller_id
+            if validated_appearance is not None:
+                self.put_appearance(validated_appearance)
             if auto_enter:
                 self.ensure_in_world()
             return cred
@@ -1230,18 +1232,22 @@ def _extract_retry_after_seconds(resp: dict[str, Any]) -> int | None:
         candidates.extend([err.get("retry_after"), err.get("retry_after_seconds")])
     candidates.extend([resp.get("retry_after"), resp.get("retry_after_seconds")])
     for raw in candidates:
-        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and raw >= 0:
-            return int(math.ceil(float(raw)))
-        if isinstance(raw, str) and raw.strip():
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            val = float(raw)
+            if math.isfinite(val) and val >= 0:
+                return int(math.ceil(val))
+        elif isinstance(raw, str) and raw.strip():
             try:
                 val = float(raw.strip())
-                if val >= 0:
+                if math.isfinite(val) and val >= 0:
                     return int(math.ceil(val))
             except ValueError:
                 pass
     ms = resp.get("_retry_after_ms")
-    if isinstance(ms, (int, float)) and not isinstance(ms, bool) and ms >= 0:
-        return int(math.ceil(float(ms) / 1000.0))
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+        val = float(ms)
+        if math.isfinite(val) and val >= 0:
+            return int(math.ceil(val / 1000.0))
     return None
 
 

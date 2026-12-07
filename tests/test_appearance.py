@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -27,10 +28,11 @@ from noema_client.appearance import (
     distill_appearance_from_soul,
     load_appearance_file,
     validate_appearance_genome,
+    write_appearance_file,
 )
 from noema_client.auth import DeviceEnrollment
 from noema_client.cli import main
-from noema_client.client import NoemaClient
+from noema_client.client import NoemaClient, _extract_retry_after_seconds
 from noema_client.config import StoredCredential, save_credential
 from noema_client.errors import (
     FailureClass,
@@ -214,7 +216,7 @@ def test_distill_safe_bounded_file_reads(tmp_path: Path) -> None:
 
     # Invalid UTF-8 rejected
     bad_utf8 = tmp_path / "bad.md"
-    bad_utf8.write_bytes(b"\xff\xfe\x00\x80")
+    bad_utf8.write_bytes(b"\xff\xfe\x80\x81")
     with pytest.raises(AppearanceValidationError, match="UTF-8"):
         distill_appearance_from_soul(bad_utf8)
 
@@ -706,3 +708,178 @@ def test_cli_connect_with_appearance_and_from_soul(tmp_path: Path, capsys, monke
     assert "SECRET_SOUL_TEXT" not in (out2.out + out2.err)
     assert "SECRET_SOUL_TEXT" not in json.dumps(device_payloads[-1])
     assert "soul_digest" not in json.dumps(device_payloads[-1])
+
+
+# ---------------------------------------------------------------------------
+# 7. Adversarial hardening regressions (FIFO, intermediate symlinks, NUL, fast-path, finite)
+# ---------------------------------------------------------------------------
+
+
+def test_distill_rejects_fifo_intermediate_symlinks_and_nul_bytes(tmp_path: Path) -> None:
+    # NUL byte in path
+    with pytest.raises(AppearanceValidationError, match="NUL"):
+        distill_appearance_from_soul(str(tmp_path / "bad\x00.md"))
+
+    # NUL byte in file bytes
+    nul_file = tmp_path / "nul.md"
+    nul_file.write_bytes(b"lantern\x00cloak")
+    with pytest.raises(AppearanceValidationError, match="NUL"):
+        distill_appearance_from_soul(nul_file)
+
+    # NUL byte in text mode
+    with pytest.raises(AppearanceValidationError, match="NUL"):
+        distill_appearance_from_soul("lantern\x00cloak", is_path=False)
+
+    # Intermediate directory symlink rejected
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    real_soul = real_dir / "soul.md"
+    real_soul.write_text("lantern brass cloak", encoding="utf-8")
+    link_dir = tmp_path / "link_dir"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(AppearanceValidationError, match="symlink"):
+        distill_appearance_from_soul(link_dir / "soul.md")
+
+    # FIFO rejected without hanging
+    fifo_path = tmp_path / "pipe.md"
+    os.mkfifo(fifo_path)
+    with pytest.raises(AppearanceValidationError, match="regular file"):
+        distill_appearance_from_soul(fifo_path)
+
+
+def test_safe_write_appearance_file_and_cli_out_hardening(tmp_path: Path, capsys) -> None:
+    soul_path = tmp_path / "soul.md"
+    soul_path.write_text("lantern brass cloak astrolabe", encoding="utf-8")
+
+    # Symlink leaf rejected without clobbering target
+    target = tmp_path / "target.json"
+    target.write_text("ORIGINAL", encoding="utf-8")
+    link_out = tmp_path / "out_link.json"
+    link_out.symlink_to(target)
+    rc_link = main(["appearance", "from-soul", str(soul_path), "--out", str(link_out)])
+    assert rc_link == 1
+    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+    assert target.read_text(encoding="utf-8") == "ORIGINAL"
+
+    # Intermediate symlink directory rejected
+    real_dir = tmp_path / "real_out_dir"
+    real_dir.mkdir()
+    link_dir = tmp_path / "link_out_dir"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+    rc_dir = main(["appearance", "from-soul", str(soul_path), "--out", str(link_dir / "out.json")])
+    assert rc_dir == 1
+    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+    assert not (real_dir / "out.json").exists()
+
+    # FIFO output rejected without hanging
+    fifo_out = tmp_path / "out.fifo"
+    os.mkfifo(fifo_out)
+    rc_fifo = main(["appearance", "from-soul", str(soul_path), "--out", str(fifo_out)])
+    assert rc_fifo == 1
+    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+
+    # NUL byte and empty --out rejected cleanly
+    with pytest.raises(AppearanceValidationError, match="NUL"):
+        write_appearance_file(str(tmp_path / "bad\x00.json"), "{}\n")
+    rc_empty_out = main(["appearance", "from-soul", str(soul_path), "--out", ""])
+    assert rc_empty_out == 1
+    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+
+
+def test_connect_fast_path_with_stored_credential_applies_appearance(tmp_path: Path) -> None:
+    genome = _valid_genome()
+    put_calls: list[tuple[str, str, dict[str, Any] | None, str | None]] = []
+
+    def http(method: str, url: str, body: dict[str, Any] | None = None, token: str | None = None) -> dict[str, Any]:
+        if url.endswith("/.well-known/noema-agent.json"):
+            return {
+                "protocol": "agent-protocol/v1",
+                "origin": "https://noema.example",
+                "verification_uri": "https://noema.example/connect",
+                "command_uri": "https://noema.example/v1/command",
+                "seal_required": False,
+                "accepted_seals": [sealed_prompt_hash()],
+                "transports": ["http"],
+            }
+        if method == "PUT" and url.endswith("/v1/player/appearance"):
+            put_calls.append((method, url, body, token))
+            return {"ok": True, "version": 1, "appearance": body}
+        raise AssertionError(f"unexpected http call: {method} {url}")
+
+    save_credential(
+        StoredCredential(
+            access_token="tok.stored-secret",
+            player_id="player.stored",
+            controller_id="ctrl.stored",
+            controller_type="agent",
+            server="https://noema.example",
+        ),
+        tmp_path,
+    )
+    client = NoemaClient(
+        server="https://noema.example",
+        config_home=tmp_path,
+        http=http,
+        transport="http",
+    )
+    cred = client.connect(auto_enter=False, appearance=genome)
+    assert cred.access_token == "tok.stored-secret"
+    assert put_calls == [("PUT", "https://noema.example/v1/player/appearance", genome, "tok.stored-secret")]
+
+
+def test_device_enrollment_start_revalidates_mutated_init_appearance() -> None:
+    calls = 0
+
+    def http(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        nonlocal calls
+        calls += 1
+        return {}
+
+    enroll = DeviceEnrollment("https://noema.example", http=http, appearance=_valid_genome())
+    assert enroll.appearance is not None
+    enroll.appearance["soul_digest"] = "sha256:injected"
+    with pytest.raises(AppearanceValidationError):
+        enroll.start()
+    assert calls == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"retry_after": float("nan")},
+        {"retry_after": float("inf")},
+        {"retry_after": float("-inf")},
+        {"retry_after": "nan"},
+        {"retry_after": "inf"},
+        {"_retry_after_ms": float("inf")},
+        {"_retry_after_ms": float("nan")},
+    ],
+)
+def test_extract_retry_after_seconds_guards_non_finite(payload: dict[str, Any]) -> None:
+    assert _extract_retry_after_seconds(payload) is None
+
+
+def test_cli_ergonomics_empty_flags_and_schema_conflicts(tmp_path: Path, capsys) -> None:
+    # Empty --appearance and --from-soul must fail closed instead of being silently ignored
+    rc_empty_app = main(["--config-dir", str(tmp_path), "connect", "--no-enter", "--appearance", ""])
+    assert rc_empty_app == 1
+    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+
+    rc_empty_soul = main(["--config-dir", str(tmp_path), "connect", "--no-enter", "--from-soul", ""])
+    assert rc_empty_soul == 1
+    assert "INVALID_APPEARANCE" in capsys.readouterr().err
+
+    # Conflicting path + --schema rejected with exit code 2
+    soul_path = tmp_path / "soul.md"
+    soul_path.write_text("lantern cloak", encoding="utf-8")
+    rc_conflict = main(["appearance", "from-soul", str(soul_path), "--schema"])
+    assert rc_conflict == 2
+    assert "cannot specify both" in capsys.readouterr().err
+
+    # --schema --out writes schema safely
+    schema_out = tmp_path / "schema.json"
+    rc_schema_out = main(["appearance", "from-soul", "--schema", "--out", str(schema_out)])
+    assert rc_schema_out == 0
+    capsys.readouterr()
+    assert json.loads(schema_out.read_text(encoding="utf-8")) == appearance_schema()
+

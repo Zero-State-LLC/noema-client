@@ -377,21 +377,124 @@ def validate_appearance_genome(genome: Any) -> dict[str, Any]:
     }
 
 
-def _safe_read_bounded_text(path: str | Path, *, label: str) -> str:
-    target = Path(path)
-    if target.is_symlink():
-        raise AppearanceValidationError(f"refusing to read symlink for {label}")
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+def _coerce_raw_path(path: str | Path, *, label: str) -> str:
+    if isinstance(path, Path):
+        raw = str(path)
+    elif isinstance(path, str):
+        raw = path
+    else:
+        raise AppearanceValidationError(f"{label} path must be a str or Path")
+    if not raw or not raw.strip():
+        raise AppearanceValidationError(f"{label} path must not be empty")
+    if "\x00" in raw:
+        raise AppearanceValidationError(f"{label} path must not contain NUL bytes")
+    return raw
+
+
+def _open_nofollow_parent(
+    raw_path: str,
+    *,
+    label: str,
+    create_parents: bool = False,
+) -> tuple[int, str]:
+    """Walk parent directories with O_NOFOLLOW | O_DIRECTORY and return (parent_dir_fd, leaf_name)."""
+    if raw_path.endswith("/") or (os.sep != "/" and raw_path.endswith(os.sep)):
+        raise AppearanceValidationError(f"{label} path must be a regular file, not a directory")
+    target = Path(raw_path)
+    leaf = target.name
+    if not leaf or leaf in {".", ".."}:
+        raise AppearanceValidationError(f"{label} path must name a regular file")
+
+    dir_flags = (
+        os.O_RDONLY
+        | getattr(os, "O_DIRECTORY", 0)
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+    )
+    if target.is_absolute():
+        start = target.anchor
+        parent_parts = target.parts[1:-1]
+    else:
+        start = "."
+        parent_parts = target.parts[:-1]
+
     try:
-        fd = os.open(target, flags)
+        dir_fd = os.open(start, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
-            raise AppearanceValidationError(f"refusing to read symlink for {label}") from exc
-        if exc.errno == errno.ENOENT:
-            raise AppearanceValidationError(f"{label} file not found: {target}") from exc
-        if exc.errno == errno.EISDIR:
-            raise AppearanceValidationError(f"{label} path must be a regular file, not a directory") from exc
-        raise AppearanceValidationError(f"could not open {label} file: {exc.strerror or exc}") from exc
+        raise AppearanceValidationError(
+            f"could not open base directory for {label}: {exc.strerror or exc}"
+        ) from exc
+
+    try:
+        for part in parent_parts:
+            if part in {"", "."}:
+                continue
+            try:
+                next_fd = os.open(part, dir_flags, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno == errno.ENOENT and create_parents:
+                    try:
+                        os.mkdir(part, 0o755, dir_fd=dir_fd)
+                    except FileExistsError:
+                        pass
+                    except OSError as mk_exc:
+                        raise AppearanceValidationError(
+                            f"could not create parent directory for {label}: {mk_exc.strerror or mk_exc}"
+                        ) from mk_exc
+                    try:
+                        next_fd = os.open(part, dir_flags, dir_fd=dir_fd)
+                    except OSError as reopen_exc:
+                        if reopen_exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                            raise AppearanceValidationError(
+                                f"refusing to traverse symlink or non-directory in {label} path"
+                            ) from reopen_exc
+                        raise AppearanceValidationError(
+                            f"could not open parent directory for {label}: {reopen_exc.strerror or reopen_exc}"
+                        ) from reopen_exc
+                elif exc.errno in {errno.ELOOP, errno.ENOTDIR}:
+                    raise AppearanceValidationError(
+                        f"refusing to traverse symlink or non-directory in {label} path"
+                    ) from exc
+                elif exc.errno == errno.ENOENT:
+                    raise AppearanceValidationError(f"{label} file not found: {raw_path}") from exc
+                else:
+                    raise AppearanceValidationError(
+                        f"could not open parent directory for {label}: {exc.strerror or exc}"
+                    ) from exc
+            os.close(dir_fd)
+            dir_fd = next_fd
+    except BaseException:
+        os.close(dir_fd)
+        raise
+
+    return dir_fd, leaf
+
+
+def _safe_read_bounded_text(path: str | Path, *, label: str) -> str:
+    raw_path = _coerce_raw_path(path, label=label)
+    dir_fd, leaf = _open_nofollow_parent(raw_path, label=label, create_parents=False)
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        try:
+            fd = os.open(leaf, flags, dir_fd=dir_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise AppearanceValidationError(f"refusing to read symlink for {label}") from exc
+            if exc.errno == errno.ENOENT:
+                raise AppearanceValidationError(f"{label} file not found: {raw_path}") from exc
+            if exc.errno == errno.EISDIR:
+                raise AppearanceValidationError(f"{label} path must be a regular file, not a directory") from exc
+            if exc.errno == errno.ENXIO:
+                raise AppearanceValidationError(f"{label} path must be a regular file") from exc
+            raise AppearanceValidationError(f"could not open {label} file: {exc.strerror or exc}") from exc
+    finally:
+        os.close(dir_fd)
+
     try:
         st = os.fstat(fd)
         if stat.S_ISDIR(st.st_mode):
@@ -414,13 +517,68 @@ def _safe_read_bounded_text(path: str | Path, *, label: str) -> str:
                     f"{label} file exceeds maximum size of {MAX_SOUL_FILE_BYTES} bytes"
                 )
             chunks.append(chunk)
+    except OSError as exc:
+        raise AppearanceValidationError(f"could not read {label} file: {exc.strerror or exc}") from exc
     finally:
         os.close(fd)
+
     raw = b"".join(chunks)
+    if b"\x00" in raw:
+        raise AppearanceValidationError(f"{label} file must not contain NUL bytes")
     try:
         return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise AppearanceValidationError(f"{label} file must be valid UTF-8") from exc
+
+
+def write_appearance_file(path: str | Path, content: str) -> Path:
+    """Safely write UTF-8 text to a regular file without traversing or writing through symlinks or FIFOs."""
+    raw_path = _coerce_raw_path(path, label="output")
+    try:
+        payload = content.encode("utf-8")
+    except (AttributeError, UnicodeEncodeError) as exc:
+        raise AppearanceValidationError(f"output content must be valid UTF-8 text: {exc}") from exc
+
+    dir_fd, leaf = _open_nofollow_parent(raw_path, label="output", create_parents=True)
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_CLOEXEC", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+    )
+    try:
+        try:
+            fd = os.open(leaf, flags, 0o644, dir_fd=dir_fd)
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                raise AppearanceValidationError("refusing to write to symlink for output") from exc
+            if exc.errno == errno.EISDIR:
+                raise AppearanceValidationError("output path must be a regular file, not a directory") from exc
+            if exc.errno == errno.ENXIO:
+                raise AppearanceValidationError("output path must be a regular file") from exc
+            raise AppearanceValidationError(f"could not open output file: {exc.strerror or exc}") from exc
+    finally:
+        os.close(dir_fd)
+
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise AppearanceValidationError("output path must be a regular file")
+        os.ftruncate(fd, 0)
+        view = memoryview(payload)
+        written = 0
+        while written < len(payload):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise AppearanceValidationError("short write while writing output file")
+            written += n
+    except OSError as exc:
+        raise AppearanceValidationError(f"could not write output file: {exc.strerror or exc}") from exc
+    finally:
+        os.close(fd)
+
+    return Path(raw_path)
 
 
 def _select_token(
@@ -469,6 +627,8 @@ def distill_appearance_from_soul(
     else:
         if not isinstance(source_path_or_text, str):
             raise AppearanceValidationError("persona source text must be a string")
+        if "\x00" in source_path_or_text:
+            raise AppearanceValidationError("persona input must not contain NUL bytes")
         raw_text = source_path_or_text
 
     canonical_text = raw_text.replace("\r\n", "\n").replace("\r", "\n")

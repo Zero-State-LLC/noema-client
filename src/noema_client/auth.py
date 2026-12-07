@@ -233,9 +233,9 @@ class DeviceEnrollment:
         self.appearance = validate_appearance_genome(appearance) if appearance is not None else None
 
     def start(self, *, appearance: dict[str, Any] | None = None) -> dict[str, Any]:
-        effective_appearance = (
-            validate_appearance_genome(appearance) if appearance is not None else self.appearance
-        )
+        effective_appearance = appearance if appearance is not None else self.appearance
+        if effective_appearance is not None:
+            effective_appearance = validate_appearance_genome(effective_appearance)
         if self.controller_label:
             metadata: dict[str, Any] = {
                 "runtime": f"{self.runtime} ({self.controller_label})"[:64],

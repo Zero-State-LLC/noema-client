@@ -14,6 +14,7 @@ from noema_client.appearance import (
     appearance_schema,
     distill_appearance_from_soul,
     load_appearance_file,
+    write_appearance_file,
 )
 from noema_client.client import NoemaClient, PlayBoundsError, validate_play_bounds
 from noema_client.config import load_aliases, save_aliases
@@ -42,13 +43,13 @@ def _client(ns: argparse.Namespace) -> NoemaClient:
 def cmd_connect(ns: argparse.Namespace) -> int:
     appearance_path = getattr(ns, "appearance", None)
     from_soul_path = getattr(ns, "from_soul", None)
-    if appearance_path and from_soul_path:
+    if appearance_path is not None and from_soul_path is not None:
         print("error: --appearance and --from-soul are mutually exclusive", file=sys.stderr)
         return 2
     appearance = None
-    if appearance_path:
+    if appearance_path is not None:
         appearance = load_appearance_file(appearance_path)
-    elif from_soul_path:
+    elif from_soul_path is not None:
         appearance = distill_appearance_from_soul(from_soul_path, is_path=True)
 
     client = _client(ns)
@@ -283,19 +284,26 @@ def cmd_alias(ns: argparse.Namespace) -> int:
 
 
 def cmd_appearance_from_soul(ns: argparse.Namespace) -> int:
+    path_arg = getattr(ns, "path", None)
+    out_path = getattr(ns, "out", None)
     if getattr(ns, "schema", False):
-        print(json.dumps(appearance_schema(), indent=2))
+        if path_arg is not None:
+            print("error: cannot specify both a path and --schema", file=sys.stderr)
+            return 2
+        rendered = json.dumps(appearance_schema(), indent=2)
+        if out_path is not None:
+            dest = write_appearance_file(out_path, rendered + "\n")
+            print(f"Wrote appearance/1 schema to {dest}")
+        else:
+            print(rendered)
         return 0
-    if not getattr(ns, "path", None):
+    if path_arg is None:
         print("error: path is required unless --schema is specified", file=sys.stderr)
         return 2
-    genome = distill_appearance_from_soul(ns.path, is_path=True)
+    genome = distill_appearance_from_soul(path_arg, is_path=True)
     rendered = json.dumps(genome, indent=2)
-    out_path = getattr(ns, "out", None)
-    if out_path:
-        dest = Path(out_path)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text(rendered + "\n", encoding="utf-8")
+    if out_path is not None:
+        dest = write_appearance_file(out_path, rendered + "\n")
         print(f"Wrote appearance/1 genome to {dest}")
     else:
         print(rendered)

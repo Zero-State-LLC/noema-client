@@ -39,11 +39,20 @@ _RETRYABLE_FAILURES = frozenset(
 
 
 class NoemaError(Exception):
-    def __init__(self, code: str, message: str, *, retryable: bool = False, failure: FailureClass | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        retryable: bool = False,
+        failure: FailureClass | None = None,
+        retry_after: int | None = None,
+    ) -> None:
         self.code = code
         self.message = message
         self.retryable = retryable
         self.failure = failure
+        self.retry_after = retry_after
         super().__init__(message)
 
     def __repr__(self) -> str:

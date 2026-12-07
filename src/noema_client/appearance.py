@@ -391,6 +391,68 @@ def _coerce_raw_path(path: str | Path, *, label: str) -> str:
     return raw
 
 
+def _supports_dir_fd() -> bool:
+    return os.open in os.supports_dir_fd and os.mkdir in os.supports_dir_fd
+
+
+def _validate_path_no_symlinks(
+    raw_path: str,
+    *,
+    label: str,
+    create_parents: bool = False,
+) -> Path:
+    """Platform-safe fallback for OSes without dir_fd support (e.g., Windows)."""
+    if raw_path.endswith("/") or (os.sep != "/" and raw_path.endswith(os.sep)):
+        raise AppearanceValidationError(f"{label} path must be a regular file, not a directory")
+    target = Path(raw_path)
+    leaf = target.name
+    if not leaf or leaf in {".", ".."}:
+        raise AppearanceValidationError(f"{label} path must name a regular file")
+
+    if target.is_absolute():
+        cur = Path(target.anchor)
+        parent_parts = target.parts[1:-1]
+    else:
+        cur = Path(".")
+        parent_parts = target.parts[:-1]
+
+    for part in parent_parts:
+        if part in {"", "."}:
+            continue
+        cur = cur / part
+        if cur.is_symlink():
+            raise AppearanceValidationError(
+                f"refusing to traverse symlink or non-directory in {label} path"
+            )
+        if not cur.exists():
+            if create_parents:
+                try:
+                    cur.mkdir(mode=0o755, exist_ok=True)
+                except OSError as exc:
+                    raise AppearanceValidationError(
+                        f"could not create parent directory for {label}: {exc.strerror or exc}"
+                    ) from exc
+                if cur.is_symlink() or not cur.is_dir():
+                    raise AppearanceValidationError(
+                        f"refusing to traverse symlink or non-directory in {label} path"
+                    )
+            else:
+                raise AppearanceValidationError(f"{label} file not found: {raw_path}")
+        elif not cur.is_dir():
+            raise AppearanceValidationError(
+                f"refusing to traverse symlink or non-directory in {label} path"
+            )
+
+    if target.is_symlink():
+        action = "write to" if create_parents else "read"
+        raise AppearanceValidationError(f"refusing to {action} symlink for {label}")
+    if not create_parents and not target.exists():
+        raise AppearanceValidationError(f"{label} file not found: {raw_path}")
+    if target.exists() and target.is_dir():
+        raise AppearanceValidationError(f"{label} path must be a regular file, not a directory")
+    return target
+
+
 def _open_nofollow_parent(
     raw_path: str,
     *,
@@ -419,7 +481,7 @@ def _open_nofollow_parent(
         parent_parts = target.parts[:-1]
 
     try:
-        dir_fd = os.open(start, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_CLOEXEC", 0))
+        dir_fd = os.open(start, dir_flags)
     except OSError as exc:
         raise AppearanceValidationError(
             f"could not open base directory for {label}: {exc.strerror or exc}"
@@ -472,16 +534,34 @@ def _open_nofollow_parent(
 
 def _safe_read_bounded_text(path: str | Path, *, label: str) -> str:
     raw_path = _coerce_raw_path(path, label=label)
-    dir_fd, leaf = _open_nofollow_parent(raw_path, label=label, create_parents=False)
     flags = (
         os.O_RDONLY
+        | getattr(os, "O_BINARY", 0)
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NONBLOCK", 0)
     )
-    try:
+    if _supports_dir_fd():
+        dir_fd, leaf = _open_nofollow_parent(raw_path, label=label, create_parents=False)
         try:
-            fd = os.open(leaf, flags, dir_fd=dir_fd)
+            try:
+                fd = os.open(leaf, flags, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise AppearanceValidationError(f"refusing to read symlink for {label}") from exc
+                if exc.errno == errno.ENOENT:
+                    raise AppearanceValidationError(f"{label} file not found: {raw_path}") from exc
+                if exc.errno == errno.EISDIR:
+                    raise AppearanceValidationError(f"{label} path must be a regular file, not a directory") from exc
+                if exc.errno == errno.ENXIO:
+                    raise AppearanceValidationError(f"{label} path must be a regular file") from exc
+                raise AppearanceValidationError(f"could not open {label} file: {exc.strerror or exc}") from exc
+        finally:
+            os.close(dir_fd)
+    else:
+        target = _validate_path_no_symlinks(raw_path, label=label, create_parents=False)
+        try:
+            fd = os.open(target, flags)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise AppearanceValidationError(f"refusing to read symlink for {label}") from exc
@@ -492,8 +572,6 @@ def _safe_read_bounded_text(path: str | Path, *, label: str) -> str:
             if exc.errno == errno.ENXIO:
                 raise AppearanceValidationError(f"{label} path must be a regular file") from exc
             raise AppearanceValidationError(f"could not open {label} file: {exc.strerror or exc}") from exc
-    finally:
-        os.close(dir_fd)
 
     try:
         st = os.fstat(fd)
@@ -539,17 +617,33 @@ def write_appearance_file(path: str | Path, content: str) -> Path:
     except (AttributeError, UnicodeEncodeError) as exc:
         raise AppearanceValidationError(f"output content must be valid UTF-8 text: {exc}") from exc
 
-    dir_fd, leaf = _open_nofollow_parent(raw_path, label="output", create_parents=True)
     flags = (
         os.O_WRONLY
         | os.O_CREAT
+        | getattr(os, "O_BINARY", 0)
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_CLOEXEC", 0)
         | getattr(os, "O_NONBLOCK", 0)
     )
-    try:
+    if _supports_dir_fd():
+        dir_fd, leaf = _open_nofollow_parent(raw_path, label="output", create_parents=True)
         try:
-            fd = os.open(leaf, flags, 0o644, dir_fd=dir_fd)
+            try:
+                fd = os.open(leaf, flags, 0o644, dir_fd=dir_fd)
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    raise AppearanceValidationError("refusing to write to symlink for output") from exc
+                if exc.errno == errno.EISDIR:
+                    raise AppearanceValidationError("output path must be a regular file, not a directory") from exc
+                if exc.errno == errno.ENXIO:
+                    raise AppearanceValidationError("output path must be a regular file") from exc
+                raise AppearanceValidationError(f"could not open output file: {exc.strerror or exc}") from exc
+        finally:
+            os.close(dir_fd)
+    else:
+        target = _validate_path_no_symlinks(raw_path, label="output", create_parents=True)
+        try:
+            fd = os.open(target, flags, 0o644)
         except OSError as exc:
             if exc.errno == errno.ELOOP:
                 raise AppearanceValidationError("refusing to write to symlink for output") from exc
@@ -558,8 +652,6 @@ def write_appearance_file(path: str | Path, content: str) -> Path:
             if exc.errno == errno.ENXIO:
                 raise AppearanceValidationError("output path must be a regular file") from exc
             raise AppearanceValidationError(f"could not open output file: {exc.strerror or exc}") from exc
-    finally:
-        os.close(dir_fd)
 
     try:
         st = os.fstat(fd)
@@ -664,6 +756,19 @@ def distill_appearance_from_soul(
         "seed_u32": seed_u32,
     }
     return validate_appearance_genome(genome)
+
+
+def preserve_immutable_core(
+    candidate: dict[str, Any],
+    existing_core: dict[str, Any],
+) -> dict[str, Any]:
+    """Keep immutable core fields (head_form, sigil_id, seed_u32) from existing_core while taking mutable fields from candidate."""
+    valid_candidate = validate_appearance_genome(candidate)
+    valid_existing = validate_appearance_genome(existing_core)
+    merged = dict(valid_candidate)
+    for field in IMMUTABLE_CORE_FIELDS:
+        merged[field] = valid_existing[field]
+    return validate_appearance_genome(merged)
 
 
 def load_appearance_file(path: str | Path) -> dict[str, Any]:

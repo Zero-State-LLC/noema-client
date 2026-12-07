@@ -9,6 +9,7 @@ from noema_client.appearance import (
     AppearanceValidationError,
     appearance_schema,
     distill_appearance_from_soul,
+    preserve_immutable_core,
     validate_appearance_genome,
 )
 from noema_client.client import NoemaClient
@@ -51,6 +52,7 @@ __all__ = [
     "__version__",
     "appearance_schema",
     "distill_appearance_from_soul",
+    "preserve_immutable_core",
     "proposal_from_affordance",
     "validate_appearance_genome",
 ]

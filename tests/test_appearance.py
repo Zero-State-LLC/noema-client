@@ -874,7 +874,7 @@ def test_cli_ergonomics_empty_flags_and_schema_conflicts(tmp_path: Path, capsys)
     soul_path.write_text("lantern cloak", encoding="utf-8")
     rc_conflict = main(["appearance", "from-soul", str(soul_path), "--schema"])
     assert rc_conflict == 2
-    assert "cannot specify both" in capsys.readouterr().err
+    assert "cannot combine --schema" in capsys.readouterr().err
 
     # --schema --out writes schema safely
     schema_out = tmp_path / "schema.json"
@@ -882,4 +882,140 @@ def test_cli_ergonomics_empty_flags_and_schema_conflicts(tmp_path: Path, capsys)
     assert rc_schema_out == 0
     capsys.readouterr()
     assert json.loads(schema_out.read_text(encoding="utf-8")) == appearance_schema()
+
+
+def test_non_dir_fd_fallback_reads_writes_and_rejects_symlinks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("noema_client.appearance._supports_dir_fd", lambda: False)
+
+    # Regular read succeeds without dir_fd
+    soul = tmp_path / "soul.md"
+    soul.write_text("lantern brass cloak astrolabe cyan measured curious", encoding="utf-8")
+    genome = distill_appearance_from_soul(soul)
+    assert genome == validate_appearance_genome(genome)
+
+    # Regular write with nested parent creation succeeds without dir_fd
+    out = tmp_path / "nested" / "sub" / "appearance.json"
+    written = write_appearance_file(out, json.dumps(genome) + "\n")
+    assert written == out
+    assert load_appearance_file(out) == genome
+
+    # Intermediate symlink directory rejected on read and write
+    real_dir = tmp_path / "real_dir"
+    real_dir.mkdir()
+    (real_dir / "soul.md").write_text("lantern cloak", encoding="utf-8")
+    link_dir = tmp_path / "link_dir"
+    link_dir.symlink_to(real_dir, target_is_directory=True)
+    with pytest.raises(AppearanceValidationError, match="symlink"):
+        distill_appearance_from_soul(link_dir / "soul.md")
+    with pytest.raises(AppearanceValidationError, match="symlink"):
+        write_appearance_file(link_dir / "out.json", "{}\n")
+
+    # Leaf symlink rejected on read and write
+    link_file = tmp_path / "leaf_link.md"
+    link_file.symlink_to(soul)
+    with pytest.raises(AppearanceValidationError, match="symlink"):
+        distill_appearance_from_soul(link_file)
+    with pytest.raises(AppearanceValidationError, match="symlink"):
+        write_appearance_file(link_file, "{}\n")
+
+    # Directory and oversized rejected
+    with pytest.raises(AppearanceValidationError, match="directory"):
+        distill_appearance_from_soul(real_dir)
+    big = tmp_path / "big.md"
+    big.write_bytes(b"a" * (MAX_SOUL_FILE_BYTES + 1))
+    with pytest.raises(AppearanceValidationError, match="maximum size"):
+        distill_appearance_from_soul(big)
+
+
+def test_preserve_core_on_from_soul_and_update(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Original declared genome (immutable core: head_form, sigil_id, seed_u32)
+    initial_soul = tmp_path / "soul_v1.md"
+    initial_soul.write_text(
+        "lantern cloak brass cyan astrolabe calm focused",
+        encoding="utf-8",
+    )
+    existing_genome = distill_appearance_from_soul(initial_soul)
+    existing_path = tmp_path / "existing.json"
+    existing_path.write_text(json.dumps(existing_genome), encoding="utf-8")
+
+    # Edited soul.md changes both core motifs (helm/anvil) and mutable motifs (pauldron/obsidian/rose/brisk/curious)
+    edited_soul = tmp_path / "soul_v2.md"
+    edited_soul.write_text(
+        "helm anvil pauldron obsidian rose brisk curious",
+        encoding="utf-8",
+    )
+    raw_v2 = distill_appearance_from_soul(edited_soul)
+    assert raw_v2["head_form"] != existing_genome["head_form"]
+    assert raw_v2["sigil_id"] != existing_genome["sigil_id"]
+    assert raw_v2["seed_u32"] != existing_genome["seed_u32"]
+
+    # CLI from-soul --preserve-core keeps immutable core and updates mutable presentation fields
+    rc_from_soul = main(
+        [
+            "appearance",
+            "from-soul",
+            str(edited_soul),
+            "--preserve-core",
+            str(existing_path),
+        ]
+    )
+    assert rc_from_soul == 0
+    preserved = json.loads(capsys.readouterr().out)
+    assert preserved["head_form"] == existing_genome["head_form"]
+    assert preserved["sigil_id"] == existing_genome["sigil_id"]
+    assert preserved["seed_u32"] == existing_genome["seed_u32"]
+    assert preserved["mantle_form"] == "pauldron"
+    assert preserved["trim_motif"] == "obsidian"
+    assert preserved["accent_slot"] == "rose"
+    assert preserved["stance_band"] == {"cadence": "brisk", "curiosity": "high"}
+
+    # CLI update --from-soul --preserve-core submits preserved core + updated mutable fields
+    save_credential(
+        StoredCredential(
+            access_token="tok.preserve-secret",
+            player_id="player.preserve",
+            controller_id="ctrl.preserve",
+            controller_type="agent",
+            server="https://noema.example",
+        ),
+        tmp_path,
+    )
+    sent: list[dict[str, Any]] = []
+
+    def http(method: str, url: str, body: dict[str, Any] | None, token: str | None) -> dict[str, Any]:
+        assert method == "PUT"
+        assert url == "https://noema.example/v1/player/appearance"
+        assert token == "tok.preserve-secret"
+        assert body is not None
+        sent.append(body)
+        return {"ok": True, "version": 2, "appearance": body}
+
+    monkeypatch.setattr("noema_client.client.default_http", http)
+    rc_update = main(
+        [
+            "--server",
+            "https://noema.example",
+            "--config-dir",
+            str(tmp_path),
+            "appearance",
+            "update",
+            str(edited_soul),
+            "--from-soul",
+            "--preserve-core",
+            str(existing_path),
+        ]
+    )
+    assert rc_update == 0
+    capsys.readouterr()
+    assert sent == [preserved]
+
+    # --schema + --preserve-core conflict rejected with exit code 2
+    rc_conflict = main(["appearance", "from-soul", "--schema", "--preserve-core", str(existing_path)])
+    assert rc_conflict == 2
+    assert "cannot combine --schema" in capsys.readouterr().err
+
 

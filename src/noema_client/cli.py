@@ -14,6 +14,7 @@ from noema_client.appearance import (
     appearance_schema,
     distill_appearance_from_soul,
     load_appearance_file,
+    preserve_immutable_core,
     write_appearance_file,
 )
 from noema_client.client import NoemaClient, PlayBoundsError, validate_play_bounds
@@ -286,9 +287,10 @@ def cmd_alias(ns: argparse.Namespace) -> int:
 def cmd_appearance_from_soul(ns: argparse.Namespace) -> int:
     path_arg = getattr(ns, "path", None)
     out_path = getattr(ns, "out", None)
+    preserve_core_path = getattr(ns, "preserve_core", None)
     if getattr(ns, "schema", False):
-        if path_arg is not None:
-            print("error: cannot specify both a path and --schema", file=sys.stderr)
+        if path_arg is not None or preserve_core_path is not None:
+            print("error: cannot combine --schema with a path or --preserve-core", file=sys.stderr)
             return 2
         rendered = json.dumps(appearance_schema(), indent=2)
         if out_path is not None:
@@ -301,6 +303,8 @@ def cmd_appearance_from_soul(ns: argparse.Namespace) -> int:
         print("error: path is required unless --schema is specified", file=sys.stderr)
         return 2
     genome = distill_appearance_from_soul(path_arg, is_path=True)
+    if preserve_core_path is not None:
+        genome = preserve_immutable_core(genome, load_appearance_file(preserve_core_path))
     rendered = json.dumps(genome, indent=2)
     if out_path is not None:
         dest = write_appearance_file(out_path, rendered + "\n")
@@ -320,6 +324,9 @@ def cmd_appearance_update(ns: argparse.Namespace) -> int:
         genome = distill_appearance_from_soul(ns.path, is_path=True)
     else:
         genome = load_appearance_file(ns.path)
+    preserve_core_path = getattr(ns, "preserve_core", None)
+    if preserve_core_path is not None:
+        genome = preserve_immutable_core(genome, load_appearance_file(preserve_core_path))
     client = _client(ns)
     missing = _require_credential(client)
     if missing is not None:
@@ -495,6 +502,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_app_soul.add_argument("path", nargs="?", default=None, help="path to local soul.md or persona.json")
     p_app_soul.add_argument("--out", default=None, metavar="FILE", help="write validated JSON genome to FILE")
     p_app_soul.add_argument(
+        "--preserve-core",
+        default=None,
+        metavar="FILE",
+        help="preserve immutable head_form, sigil_id, and seed_u32 from an existing appearance/1 JSON FILE",
+    )
+    p_app_soul.add_argument(
         "--schema",
         action="store_true",
         help="print the closed appearance/1 JSON Schema for LLM agent self-selection",
@@ -516,6 +529,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--from-soul",
         action="store_true",
         help="distill the given local soul.md/persona.json client-side before uploading",
+    )
+    p_app_update.add_argument(
+        "--preserve-core",
+        default=None,
+        metavar="FILE",
+        help="preserve immutable head_form, sigil_id, and seed_u32 from an existing appearance/1 JSON FILE",
     )
     p_app_update.set_defaults(func=cmd_appearance_update)
 

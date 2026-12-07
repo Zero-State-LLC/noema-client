@@ -1,4 +1,4 @@
-"""Official CLI: noema connect | status | observe | play | act | alias | do | disconnect | doctor."""
+"""Official CLI: noema connect | status | observe | play | act | alias | appearance | do | disconnect | doctor."""
 
 from __future__ import annotations
 
@@ -10,6 +10,13 @@ from pathlib import Path
 from noema_client._version import __version__
 from noema_client.acceptance import AcceptanceError, run_materials_acceptance, validate_materials_gate
 from noema_client.aliases import apply_alias_command, parse_alias_command
+from noema_client.appearance import (
+    appearance_schema,
+    distill_appearance_from_soul,
+    load_appearance_file,
+    preserve_immutable_core,
+    write_appearance_file,
+)
 from noema_client.client import NoemaClient, PlayBoundsError, validate_play_bounds
 from noema_client.config import load_aliases, save_aliases
 from noema_client.errors import NoemaActionRejected, NoemaError
@@ -35,6 +42,17 @@ def _client(ns: argparse.Namespace) -> NoemaClient:
 
 
 def cmd_connect(ns: argparse.Namespace) -> int:
+    appearance_path = getattr(ns, "appearance", None)
+    from_soul_path = getattr(ns, "from_soul", None)
+    if appearance_path is not None and from_soul_path is not None:
+        print("error: --appearance and --from-soul are mutually exclusive", file=sys.stderr)
+        return 2
+    appearance = None
+    if appearance_path is not None:
+        appearance = load_appearance_file(appearance_path)
+    elif from_soul_path is not None:
+        appearance = distill_appearance_from_soul(from_soul_path, is_path=True)
+
     client = _client(ns)
     lines: list[str] = []
 
@@ -69,6 +87,7 @@ def cmd_connect(ns: argparse.Namespace) -> int:
         owner_email=getattr(ns, "email", None),
         auto_enter=not bool(getattr(ns, "no_enter", False)),
         controller_label=getattr(ns, "controller_label", None),
+        appearance=appearance,
     )
     _out()
     _out("Connected.")
@@ -265,6 +284,58 @@ def cmd_alias(ns: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_appearance_from_soul(ns: argparse.Namespace) -> int:
+    path_arg = getattr(ns, "path", None)
+    out_path = getattr(ns, "out", None)
+    preserve_core_path = getattr(ns, "preserve_core", None)
+    if getattr(ns, "schema", False):
+        if path_arg is not None or preserve_core_path is not None:
+            print("error: cannot combine --schema with a path or --preserve-core", file=sys.stderr)
+            return 2
+        rendered = json.dumps(appearance_schema(), indent=2)
+        if out_path is not None:
+            dest = write_appearance_file(out_path, rendered + "\n")
+            print(f"Wrote appearance/1 schema to {dest}")
+        else:
+            print(rendered)
+        return 0
+    if path_arg is None:
+        print("error: path is required unless --schema is specified", file=sys.stderr)
+        return 2
+    genome = distill_appearance_from_soul(path_arg, is_path=True)
+    if preserve_core_path is not None:
+        genome = preserve_immutable_core(genome, load_appearance_file(preserve_core_path))
+    rendered = json.dumps(genome, indent=2)
+    if out_path is not None:
+        dest = write_appearance_file(out_path, rendered + "\n")
+        print(f"Wrote appearance/1 genome to {dest}")
+    else:
+        print(rendered)
+    return 0
+
+
+def cmd_appearance_schema(_ns: argparse.Namespace) -> int:
+    print(json.dumps(appearance_schema(), indent=2))
+    return 0
+
+
+def cmd_appearance_update(ns: argparse.Namespace) -> int:
+    if getattr(ns, "from_soul", False):
+        genome = distill_appearance_from_soul(ns.path, is_path=True)
+    else:
+        genome = load_appearance_file(ns.path)
+    preserve_core_path = getattr(ns, "preserve_core", None)
+    if preserve_core_path is not None:
+        genome = preserve_immutable_core(genome, load_appearance_file(preserve_core_path))
+    client = _client(ns)
+    missing = _require_credential(client)
+    if missing is not None:
+        return missing
+    result = client.put_appearance(genome)
+    print(json.dumps(result, indent=2, sort_keys=True))
+    return 0
+
+
 def cmd_do(ns: argparse.Namespace) -> int:
     client = _client(ns)
     missing = _require_credential(client)
@@ -338,6 +409,18 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="LABEL",
         help="optional label in enrollment metadata to identify this Controller",
     )
+    p_connect.add_argument(
+        "--appearance",
+        default=None,
+        metavar="PATH",
+        help="optional path to a validated appearance/1 JSON genome",
+    )
+    p_connect.add_argument(
+        "--from-soul",
+        default=None,
+        metavar="PATH",
+        help="optional path to a local soul.md/persona.json to distill client-side into appearance/1",
+    )
     p_connect.set_defaults(func=cmd_connect)
 
     p_status = sub.add_parser("status", help="connection status")
@@ -406,6 +489,54 @@ def build_parser() -> argparse.ArgumentParser:
     p_alias_rm = alias_sub.add_parser("rm", help="remove a local alias")
     p_alias_rm.add_argument("name")
     p_alias_rm.set_defaults(func=cmd_alias)
+
+    p_appearance = sub.add_parser(
+        "appearance",
+        help="client-local appearance/1 distillation, schema, and off-ledger updates (RFC-0150)",
+    )
+    appearance_sub = p_appearance.add_subparsers(dest="appearance_op", required=True)
+    p_app_soul = appearance_sub.add_parser(
+        "from-soul",
+        help="distill a local soul.md/persona.json into an appearance/1 genome (zero network egress)",
+    )
+    p_app_soul.add_argument("path", nargs="?", default=None, help="path to local soul.md or persona.json")
+    p_app_soul.add_argument("--out", default=None, metavar="FILE", help="write validated JSON genome to FILE")
+    p_app_soul.add_argument(
+        "--preserve-core",
+        default=None,
+        metavar="FILE",
+        help="preserve immutable head_form, sigil_id, and seed_u32 from an existing appearance/1 JSON FILE",
+    )
+    p_app_soul.add_argument(
+        "--schema",
+        action="store_true",
+        help="print the closed appearance/1 JSON Schema for LLM agent self-selection",
+    )
+    p_app_soul.set_defaults(func=cmd_appearance_from_soul)
+
+    p_app_schema = appearance_sub.add_parser(
+        "schema",
+        help="print the closed appearance/1 JSON Schema for LLM agent self-selection",
+    )
+    p_app_schema.set_defaults(func=cmd_appearance_schema)
+
+    p_app_update = appearance_sub.add_parser(
+        "update",
+        help="submit PUT /v1/player/appearance with a validated appearance/1 genome",
+    )
+    p_app_update.add_argument("path", help="path to an appearance/1 JSON file (or soul file with --from-soul)")
+    p_app_update.add_argument(
+        "--from-soul",
+        action="store_true",
+        help="distill the given local soul.md/persona.json client-side before uploading",
+    )
+    p_app_update.add_argument(
+        "--preserve-core",
+        default=None,
+        metavar="FILE",
+        help="preserve immutable head_form, sigil_id, and seed_u32 from an existing appearance/1 JSON FILE",
+    )
+    p_app_update.set_defaults(func=cmd_appearance_update)
 
     p_do = sub.add_parser("do", help="bounded sequential macro; requires noema connect")
     p_do.add_argument("steps", nargs="+", help='example: look; wait   (quote if using ";")')

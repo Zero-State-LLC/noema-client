@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Literal
 
+from noema_client.appearance import validate_appearance_genome
 from noema_client.errors import FailureClass, NoemaAuthError
 from noema_client.transport import cloudflare_challenge_code
 
@@ -108,6 +109,16 @@ def start_failure_from_exc(exc: BaseException) -> NoemaAuthError:
 
 
 def start_failure_from_http(payload: dict[str, Any], status: int) -> NoemaAuthError:
+    err = payload.get("error")
+    if isinstance(err, dict):
+        err_code = str(err.get("code") or "").strip().upper()
+        err_msg = str(err.get("message") or "").strip()
+        if err_code in {"INVALID_APPEARANCE", "IMMUTABLE_CORE_FIELD"}:
+            return NoemaAuthError(
+                err_code,
+                err_msg or f"Device enrollment rejected ({err_code}, HTTP {status}).",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
     challenge = payload.get("_cloudflare_code") or cloudflare_challenge_code(_payload_text(payload))
     if status == 403 and challenge == "1010":
         message = _START_CLOUDFLARE_1010
@@ -205,6 +216,7 @@ class DeviceEnrollment:
         announce: Callable[[str], None] | None = None,
         owner_email: str | None = None,
         controller_label: str | None = None,
+        appearance: dict[str, Any] | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.runtime = runtime
@@ -218,8 +230,12 @@ class DeviceEnrollment:
         self._deadline = 0.0
         self.owner_email = owner_email
         self.controller_label = controller_label.strip() if isinstance(controller_label, str) and controller_label.strip() else None
+        self.appearance = validate_appearance_genome(appearance) if appearance is not None else None
 
-    def start(self) -> dict[str, Any]:
+    def start(self, *, appearance: dict[str, Any] | None = None) -> dict[str, Any]:
+        effective_appearance = appearance if appearance is not None else self.appearance
+        if effective_appearance is not None:
+            effective_appearance = validate_appearance_genome(effective_appearance)
         if self.controller_label:
             metadata: dict[str, Any] = {
                 "runtime": f"{self.runtime} ({self.controller_label})"[:64],
@@ -227,6 +243,8 @@ class DeviceEnrollment:
             }
         else:
             metadata = {"runtime": self.runtime}
+        if effective_appearance is not None:
+            metadata["appearance"] = effective_appearance
         payload: dict[str, Any] = {"metadata": metadata}
         if self.owner_email:
             payload["owner_email"] = self.owner_email

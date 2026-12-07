@@ -25,6 +25,7 @@ from noema_client.aliases import (
     proposal_from_line,
     should_stop_macro,
 )
+from noema_client.appearance import validate_appearance_genome
 from noema_client.auth import (
     DISCOVERING,
     REQUESTING_DEVICE_CODE,
@@ -298,9 +299,11 @@ class NoemaClient:
         owner_email: str | None = None,
         auto_enter: bool = True,
         controller_label: str | None = None,
+        appearance: dict[str, Any] | None = None,
     ) -> StoredCredential:
         if refused_play_flag(self):
             raise NoemaError("SEAL", "live play flags are refused")
+        validated_appearance = validate_appearance_genome(appearance) if appearance is not None else None
         if self.discovery is None:
             if announce:
                 announce(DISCOVERING)
@@ -328,6 +331,8 @@ class NoemaClient:
             self.session.connected = True
             self.session.player_id = cred.player_id or self.session.player_id
             self.session.controller_id = cred.controller_id or self.session.controller_id
+            if validated_appearance is not None:
+                self.put_appearance(validated_appearance)
             if auto_enter:
                 self.ensure_in_world()
             return cred
@@ -353,7 +358,11 @@ class NoemaClient:
             owner_email=owner_email,
             controller_label=controller_label,
         )
-        meta = enrollment.start()
+        meta = (
+            enrollment.start(appearance=validated_appearance)
+            if validated_appearance is not None
+            else enrollment.start()
+        )
         redeemed = enrollment.poll_until_ready()
         token = enrollment.reveal()
         self.telemetry.remember_secret(token)
@@ -1082,6 +1091,115 @@ class NoemaClient:
         self.telemetry.record(event="revoke_token", revoked=revoked, clear_local=clear_local)
         return {"revoked": revoked, "controller_id": revoked_id}
 
+    def put_appearance(self, genome: dict[str, Any]) -> dict[str, Any]:
+        """Validate an appearance/1 genome locally and submit PUT /v1/player/appearance."""
+        validated = validate_appearance_genome(genome)
+        cred = self._credential or load_credential(self.config_home)
+        if not cred or not cred.access_token:
+            raise NoemaAuthError(
+                "AUTH_REQUIRED",
+                "no stored credential; run `noema connect` first",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        if not _same_origin(self.server, cred.server):
+            raise NoemaAuthError(
+                "CREDENTIAL_ORIGIN_MISMATCH",
+                "stored credential origin differs from selected server; run noema connect --force to enroll afresh",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        try:
+            resp = self._http(
+                "PUT",
+                f"{self.server}/v1/player/appearance",
+                validated,
+                cred.access_token,
+            )
+        except TimeoutError as exc:
+            raise NoemaTransportError(
+                "APPEARANCE_TIMEOUT",
+                "Appearance update timed out.",
+                retryable=True,
+                failure=FailureClass.RETRYABLE_TRANSPORT,
+            ) from exc
+        except OSError as exc:
+            raise NoemaTransportError(
+                "APPEARANCE_TRANSPORT_ERROR",
+                f"Appearance update could not reach the server ({type(exc).__name__}).",
+                retryable=True,
+                failure=FailureClass.RETRYABLE_TRANSPORT,
+            ) from exc
+        if not isinstance(resp, dict):
+            raise NoemaProtocolError(
+                "INVALID_RESPONSE",
+                "appearance response must be a JSON object",
+                failure=FailureClass.PROTOCOL,
+            )
+        status = int(resp.get("_http_status") or 200)
+        err_obj = resp.get("error")
+        err_code = ""
+        err_message = ""
+        if isinstance(err_obj, dict):
+            err_code = str(err_obj.get("code") or "").strip().upper()
+            err_message = str(err_obj.get("message") or "").strip()
+        elif isinstance(err_obj, str):
+            err_message = err_obj.strip()
+        if not err_code and isinstance(resp.get("code"), str):
+            err_code = resp["code"].strip().upper()
+        if not err_message and isinstance(resp.get("message"), str):
+            err_message = resp["message"].strip()
+
+        if status in {401, 403}:
+            raise NoemaAuthError(
+                err_code or "NOT_AUTHORIZED",
+                err_message or f"HTTP {status}",
+                failure=FailureClass.AUTH_REQUIRED,
+            )
+        if status == 400 or err_code == "INVALID_APPEARANCE":
+            raise NoemaActionRejected(
+                err_code or "INVALID_APPEARANCE",
+                err_message or "invalid appearance genome",
+                failure=FailureClass.INVALID_PROPOSAL,
+            )
+        if status == 409 or err_code == "IMMUTABLE_CORE_FIELD":
+            raise NoemaActionRejected(
+                err_code or "IMMUTABLE_CORE_FIELD",
+                err_message or "immutable core appearance field cannot be modified",
+                failure=FailureClass.ACTION_REJECTED,
+            )
+        if status == 429 or err_code == "APPEARANCE_COOLDOWN":
+            retry_after_s = _extract_retry_after_seconds(resp)
+            base_msg = err_message or "appearance update is on cooldown"
+            if (
+                retry_after_s is not None
+                and "retry-after" not in base_msg.lower()
+                and "retry after" not in base_msg.lower()
+            ):
+                msg = f"{base_msg} (Retry-After: {retry_after_s}s)"
+            else:
+                msg = base_msg
+            raise NoemaTransportError(
+                err_code or "APPEARANCE_COOLDOWN",
+                msg,
+                retryable=True,
+                failure=FailureClass.RATE_LIMITED,
+                retry_after=retry_after_s,
+            )
+        if status >= 500:
+            raise NoemaTransportError(
+                err_code or f"HTTP_{status}",
+                err_message or f"HTTP {status}",
+                retryable=True,
+                failure=FailureClass.STORE_UNAVAILABLE,
+            )
+        if status >= 400 or resp.get("ok") is False:
+            raise NoemaActionRejected(
+                err_code or f"HTTP_{status}",
+                err_message or f"HTTP {status}",
+                failure=FailureClass.ACTION_REJECTED,
+            )
+        self.telemetry.record(event="put_appearance", ok=True)
+        return {k: v for k, v in resp.items() if not k.startswith("_")}
+
     def disconnect(self, *, forget: bool = False, revoke_remote: bool = False) -> None:
         if revoke_remote:
             cred = self._credential or load_credential(self.config_home)
@@ -1108,6 +1226,33 @@ class NoemaClient:
         for secret in self._secrets():
             assert secret not in blob
         return ctx
+
+
+def _extract_retry_after_seconds(resp: dict[str, Any]) -> int | None:
+    """Extract integer Retry-After seconds from response body or HTTP header metadata."""
+    err = resp.get("error")
+    candidates: list[Any] = []
+    if isinstance(err, dict):
+        candidates.extend([err.get("retry_after"), err.get("retry_after_seconds")])
+    candidates.extend([resp.get("retry_after"), resp.get("retry_after_seconds")])
+    for raw in candidates:
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+            val = float(raw)
+            if math.isfinite(val) and val >= 0:
+                return int(math.ceil(val))
+        elif isinstance(raw, str) and raw.strip():
+            try:
+                val = float(raw.strip())
+                if math.isfinite(val) and val >= 0:
+                    return int(math.ceil(val))
+            except ValueError:
+                pass
+    ms = resp.get("_retry_after_ms")
+    if isinstance(ms, (int, float)) and not isinstance(ms, bool):
+        val = float(ms)
+        if math.isfinite(val) and val >= 0:
+            return int(math.ceil(val / 1000.0))
+    return None
 
 
 def _mode(path: Path) -> str:

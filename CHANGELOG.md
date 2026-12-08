@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.7] - 2026-12-07
+
+### Added
+- Windows x86_64 (`windows-latest`) CI qualification job in `.github/workflows/ci.yml` (`#100`).
+
+### Fixed
+- Used `time.monotonic()` for device-code polling deadlines in `src/noema_client/auth.py` to avoid wall-clock skew and coarse timer resolution issues on Windows (`#100`).
+- Compared `METADATA` as raw bytes in `scripts/verify_installed.py` to prevent CRLF/LF newline normalization mismatches on Windows (`#100`).
+
 ## [0.3.5] - 2026-12-03
 
 ### Fixed
@@ -67,7 +76,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Distinguished `429` / `RATE_LIMITED` / `PACE_LIMITED`, `SETTLEMENT_RETRY` / Postgres `57014` statement timeouts / HTTP `5xx`, `COMMAND_RECEIPT_MISSING`, and `IDEMPOTENCY_CONFLICT` from generic `ACTION_REJECTED`.
 - Preserved accumulated `TurnResult`s and `opening_entry` on `PlayReport` if transport/auth/world errors occur mid-session during `play()` (closing `#59`).
 
-[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.5...HEAD
+[Unreleased]: https://github.com/Zero-State-LLC/noema-client/compare/v0.3.7...HEAD
+[0.3.7]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.7
 [0.3.5]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.5
 [0.3.4]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.4
 [0.3.3]: https://github.com/Zero-State-LLC/noema-client/releases/tag/v0.3.3

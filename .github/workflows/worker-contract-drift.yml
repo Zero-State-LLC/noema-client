@@ -16,6 +16,8 @@ on:
       - "src/noema_client/affordances.py"
       - "src/noema_client/observations.py"
       - "scripts/check_worker_contract.py"
+      - "scripts/sync_worker_contract.py"
+      - "tests/test_worker_pin_generation.py"
       - ".github/workflows/worker-contract-drift.yml"
   schedule:
     - cron: "23 7 * * *"
@@ -29,7 +31,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # Pinned Zero-State-LLC/Noema commit (Noema main a0e24190 after #1151, 68 affordance templates).
+  # Generated with scripts/sync_worker_contract.py --write from a reviewed Noema commit.
   PINNED_WORKER_COMMIT: "a0e241901d5a1420685ed08aaf5cd3c88361b7f5"
 
 jobs:
@@ -49,6 +51,7 @@ jobs:
           git -C "${RUNNER_TEMP}/noema" remote add origin https://github.com/Zero-State-LLC/Noema.git
           git -C "${RUNNER_TEMP}/noema" fetch --quiet --depth 1 --filter=blob:none origin "${PINNED_WORKER_COMMIT}"
           git -C "${RUNNER_TEMP}/noema" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "${RUNNER_TEMP}/noema" rev-parse HEAD)" = "${PINNED_WORKER_COMMIT}"
           echo "Noema pinned at $(git -C "${RUNNER_TEMP}/noema" rev-parse HEAD)"
       - uses: actions/setup-python@v5
         with:
@@ -59,6 +62,8 @@ jobs:
             --noema "${RUNNER_TEMP}/noema" \
             --fixture tests/fixtures/worker_affordance_cmds.json \
             --wire-contract tests/fixtures/wire-contract.json
+      - name: Verify the generated fixture against the pinned Git object
+        run: python scripts/sync_worker_contract.py --noema "${RUNNER_TEMP}/noema"
       - name: Run client wire-contract parity tests
         run: |
           python -m pip install -e ".[dev]"

@@ -6,6 +6,30 @@
 
 **INFERRED · Review procedure** — To take a new contract, select a reviewed full Noema commit in a clean, detached checkout. Run `python scripts/sync_worker_contract.py --noema ../Noema --write "$(git -C ../Noema rev-parse HEAD)"`. Inspect the workflow and wire fixture diff. Run `python scripts/check_worker_contract.py --noema ../Noema` and `python -m pytest -q`. Classify any changed command templates separately, preserving the behavioral samples. The generator never changes the classifications or client behavior.
 
+## Interleaved observations · RFC-0145
+
+**OBSERVED** · The contract job runs the [Controller comparison](../../tests/observation_sessions.py) against the same Worker checkout as the wire fixture. The [fixture adapter](../../tests/worker_observations.mjs) uses Noema’s local transport harness. Each run creates two synthetic Agent Players with distinct Controllers in one test world. The SDK serializes OBSERVE through its HTTP and WebSocket gateways in separate runs. The harness passes the requests to the Worker in memory.
+
+| Round | First Controller | Second Controller |
+|---|---|---|
+| 1 | OBSERVED · Explicit schema | Legacy |
+| 2 | OBSERVED · Legacy | Explicit schema |
+| 3 | OBSERVED · Unsupported schema | Explicit schema |
+| 4 | OBSERVED · Explicit schema | Unsupported schema |
+| 5 · Reopen both transports | OBSERVED · Legacy | Legacy |
+| 6 | OBSERVED · Explicit schema | Explicit schema |
+
+**OBSERVED** · Each explicit selection checks world, Genesis, Player and Controller against the fixture’s stored metadata and session. Cycle and sequence come from the snapshot before each request. The legacy check examines the original projection before SDK normalization. The low-level unsupported request must return INVALID_REQUEST. The [regression cases](../../tests/test_observation_sessions.py) include wrong-session responses, stale coordinates and extra legacy fields.
+
+**OBSERVED** · With the client installed in its development environment, run the following checks locally. The second command executes code from the supplied checkout. Use Node 24 and a clean Noema checkout at the reviewed workflow revision for the pinned comparison.
+
+```sh
+python -m pytest -q tests/test_observation_sessions.py
+python tests/observation_sessions.py ../Noema
+```
+
+**NOT_COMPUTABLE** · These serial interleavings cannot establish concurrent network scheduling, live socket resumption, deployment status or external enrollment. Reopening creates a fresh gateway. The comparison does not exercise a network outage.
+
 ---
 
 ## Historical · SDK release receipt

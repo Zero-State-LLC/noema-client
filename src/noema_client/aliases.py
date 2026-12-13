@@ -25,6 +25,7 @@ RESERVED = frozenset(
         "look",
         "l",
         "wait",
+        "wait_if_current",
         "observe",
         "enter",
         "move",
@@ -276,7 +277,7 @@ def expand_proposal(proposal: ActionProposal, aliases: dict[str, str]) -> Action
     if not aliases:
         return proposal
     head = (proposal.action or "").strip().lower()
-    if not head or head not in aliases:
+    if not head or head == "wait_if_current" or head not in aliases:
         return proposal
     rest: list[str] = []
     if proposal.target_id:

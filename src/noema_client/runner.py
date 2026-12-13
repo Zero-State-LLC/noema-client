@@ -77,7 +77,7 @@ def proposal_fingerprint(proposal: ActionProposal | None) -> str:
     """Stable identity of an attempted action, used to avoid repeating it."""
     if proposal is None:
         return ""
-    args = proposal.arguments or {}
+    args = proposal.arguments if isinstance(proposal.arguments, dict) else {}
     operation = str(args.get("operation") or "").upper()
     target = (
         proposal.target_id
@@ -276,7 +276,7 @@ class Runner:
         if (
             not result.ok
             and self.auto_enter
-            and validated.command != "ENTER_WORLD"
+            and validated.command not in {"ENTER_WORLD", "WAIT_IF_CURRENT"}
             and err_code == "NOT_IN_WORLD"
         ):
             entered = self.gateway.send_command("ENTER_WORLD", {})

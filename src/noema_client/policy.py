@@ -100,6 +100,8 @@ class ClientPolicy:
             return self.trade_p2p_allowed
         if name == "MESSAGE":
             return self.allow_message
+        if name in {"SURVEY_SITE", "EXTEND"}:
+            return bool(self.allowed_actions) and "BUILD" not in denied
         if name in _ALWAYS_OPEN_BUILD_AND_CIVIC_OPS:
             return True
         if name.startswith("AGREEMENT") or name.startswith("CONTRACT"):

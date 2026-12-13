@@ -287,6 +287,7 @@ class HttpGateway:
         world_id: str | None = None,
         seal: str | None = None,
         admin_token: str | None = None,
+        configured_world: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._tokens = token_provider
@@ -299,6 +300,7 @@ class HttpGateway:
         else:
             self.command_url = f"{self.base_url}{self.command_path}"
         self.world_id = world_id
+        self.configured_world = configured_world
         self.seal = seal
         self._admin_token = admin_token
         self.last_fallback_note: str | None = None
@@ -317,34 +319,47 @@ class HttpGateway:
         key = idempotency_key or f"idem.{uuid.uuid4().hex[:12]}"
         req_id = request_id or f"req.{uuid.uuid4().hex[:10]}"
         action_seq = self._action_seq + 1
+        body = self._command_body(command, arguments, key, req_id, action_seq)
+        return self._dispatch(body, token, retries)
+
+    def _command_body(self, command, arguments, key, req_id, action_seq):
+        body: dict[str, Any] = {
+            "request_id": req_id,
+            "idempotency_key": key,
+            "command": command,
+            "arguments": arguments or {},
+            "client_action_sequence": action_seq,
+            "client": {
+                "type": "agent",
+                "runtime": self.runtime,
+                "client_version": self.client_version,
+                "client_action_sequence": action_seq,
+            },
+        }
+        if self.world_id:
+            body["world_id"] = self.world_id
+        return body
+
+    def _dispatch(self, body: dict[str, Any], token: str, retries: int, *, durable: bool = False) -> CommandResult:
+        key, req_id = body["idempotency_key"], body["request_id"]
+        action_seq = body["client_action_sequence"]
         last_timeout: Exception | None = None
         payload: dict[str, Any] = {}
         max_attempts = max(1, retries + 1)
         resync_left = 1 if retries > 0 else 0
         for attempt in range(max_attempts):
             try:
-                body: dict[str, Any] = {
-                    "request_id": req_id,
-                    "idempotency_key": key,
-                    "command": command,
-                    "arguments": arguments or {},
-                    "client_action_sequence": action_seq,
-                    "client": {
-                        "type": "agent",
-                        "runtime": self.runtime,
-                        "client_version": self.client_version,
-                        "client_action_sequence": action_seq,
-                    },
-                }
-                if self.world_id:
-                    body["world_id"] = self.world_id
                 extra: dict[str, str] = {}
                 if self.seal:
                     extra["X-Noema-Seal"] = self.seal
                 if self._admin_token:
                     extra["X-Noema-Admin-Token"] = self._admin_token
                 payload = {}
-                payload = call_http(self._http, "POST", self.command_url, body, token, extra)
+                if durable:
+                    # The compatibility adapter retries on TypeError, even after dispatch.
+                    payload = self._http("POST", self.command_url, body, token, **({"headers": extra} if extra else {}))
+                else:
+                    payload = call_http(self._http, "POST", self.command_url, body, token, extra)
                 last_timeout = None
                 if payload_is_resync(payload) and resync_left > 0 and attempt + 1 < max_attempts:
                     resync_left -= 1
@@ -397,7 +412,7 @@ class HttpGateway:
             raw=payload,
         )
         if should_advance_action_sequence(result):
-            self._action_seq = action_seq
+            self._action_seq = max(self._action_seq, action_seq)
         return result
 
     def close(self) -> None:

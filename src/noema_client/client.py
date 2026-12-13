@@ -83,6 +83,7 @@ from noema_client.types import (
     StopReason,
     TurnResult,
 )
+from noema_client.wait_outbox import OutboxBlocked, WaitCurrent, locked_outbox
 
 
 def _origin(url: str, *, websocket: bool = False) -> tuple[str, str, int]:
@@ -163,6 +164,8 @@ def validate_play_bounds(
 
 def _classify_stop(turn: TurnResult, runner: Runner) -> tuple[StopReason, str | None]:
     """Name why the loop stopped, distinguishing deterministic from transient."""
+    if turn.reason == "WAIT_OUTBOX_RECOVERED":
+        return StopReason.WAIT_OUTBOX_RECOVERED, turn.reason
     failure = turn.failure
     if failure == FailureClass.AUTH_REQUIRED or turn.reason == "auth_failure":
         return StopReason.AUTH_FAILURE, turn.reason
@@ -399,6 +402,7 @@ class NoemaClient:
             runtime=self.runtime,
             command_path=command_path,
             world_id=world_id if self.isolated else None,
+            configured_world=self.world_id,
             seal=self.seal,
             admin_token=admin_token,
         )
@@ -434,6 +438,10 @@ class NoemaClient:
             parsed = urlparse(self.discovery.command_uri)
             command_path = parsed.path or "/v1/command"
         chosen = self.transport_pref
+        if self.policy.wait_outbox is not None:
+            if chosen == "websocket":
+                raise NoemaProtocolError("WAIT_OUTBOX_BLOCKED", "wait recovery requires HTTP")
+            chosen = "http"
         if self.isolated:
             if chosen == "websocket":
                 raise NoemaError("WS_ISOLATED", "isolated worlds use HTTP /v1/operator/test-world/command")
@@ -551,7 +559,7 @@ class NoemaClient:
         if not result.ok:
             err = result.error or {}
             code = str(err.get("code") or "OBSERVE_FAILED")
-            if code.upper() == "NOT_IN_WORLD":
+            if code.upper() == "NOT_IN_WORLD" and self.policy.wait_outbox is None:
                 return self.ensure_in_world()
             raise_for_failure(result.failure, code, str(err.get("message") or "observe failed"))
         self.observation = to_observation(result.observation, world_status=result.world_status)
@@ -668,12 +676,25 @@ class NoemaClient:
         obs = self.observation or to_observation({})
         proposal = expand_proposal(proposal, load_aliases(self.config_home))
         validated = validate_proposal(proposal, obs, self.policy)
-        result = self._require_gateway().send_command(
-            validated.command,
-            validated.arguments,
-            idempotency_key=idempotency_key,
-            request_id=request_id,
-        )
+        gateway = self._require_gateway()
+        if getattr(self.policy, "wait_outbox", None) is None:
+            result = gateway.send_command(validated.command, validated.arguments,
+                                          idempotency_key=idempotency_key, request_id=request_id)
+        else:
+            try:
+                with locked_outbox(self.policy, gateway) as box:
+                    if box.pending:
+                        raise OutboxBlocked
+                    if validated.command == "WAIT_IF_CURRENT":
+                        result = box.vote(obs, validated.arguments, request_id, idempotency_key)
+                    else:
+                        result = gateway.send_command(validated.command, validated.arguments,
+                                                      idempotency_key=idempotency_key, request_id=request_id)
+            except WaitCurrent:
+                return self._local_reject("WAIT_OUTBOX_CURRENT", "cycle already confirmed")
+            except OutboxBlocked:
+                return self._local_reject("WAIT_OUTBOX_BLOCKED", "wait requires reconciliation",
+                                          failure=FailureClass.PROTOCOL)
         if result.ok:
             self.observation = to_observation(
                 result.observation,
@@ -784,8 +805,22 @@ class NoemaClient:
             if interrupted():
                 stop = StopReason.USER_INTERRUPT
             else:
+                runner.observation = self.observation
+                recovery = runner.recover_wait()
+                if recovery is not None:
+                    self.observation = runner.observation
+                    if self.observation:
+                        self.session.cycle = self.observation.cycle
+                    return PlayReport(
+                        [recovery], attempted=int(runner.wait_dispatched), succeeded=int(recovery.ok), rejected=0,
+                        elapsed_seconds=elapsed(), detail=recovery.reason,
+                        stop_reason=StopReason.WAIT_OUTBOX_RECOVERED if recovery.ok else StopReason.TRANSPORT_ERROR,
+                    )
                 if enter:
                     opening_entry = self.act(ActionProposal(action="ENTER_WORLD"))
+                    if (opening_entry.error or {}).get("code") == "WAIT_OUTBOX_BLOCKED":
+                        return PlayReport(stop_reason=StopReason.TRANSPORT_ERROR, detail="WAIT_OUTBOX_BLOCKED",
+                                          elapsed_seconds=elapsed(), opening_entry=opening_entry)
                     if not opening_entry.ok and opening_entry.failure in {
                         FailureClass.AUTH_REQUIRED,
                         FailureClass.WORLD_PAUSED,
@@ -823,6 +858,13 @@ class NoemaClient:
                             break
                     turn = runner.turn()
                     turns.append(turn)
+                    if turn.reason == "WAIT_OUTBOX_CURRENT":
+                        stop, detail = StopReason.WAIT_OUTBOX_CURRENT, turn.reason
+                        break
+                    if turn.reason == "WAIT_OUTBOX_BLOCKED":
+                        attempted += int(runner.wait_dispatched)
+                        stop, detail = StopReason.TRANSPORT_ERROR, turn.reason
+                        break
                     attempted += 1
                     self.observation = runner.observation
                     if turn.ok:

@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from noema_client import ActionProposal, NoemaActionRejected, NoemaClient, NoemaProtocolError, PreparedHttpAction
+from noema_client import (
+    ActionProposal,
+    NoemaActionRejected,
+    NoemaClient,
+    NoemaProtocolError,
+    PreparedHttpAction,
+)
 from noema_client.config import StoredCredential, save_credential
 from noema_client.errors import FailureClass
 from noema_client.observations import to_observation

@@ -5,6 +5,7 @@ Adapted from Zero-State-LLC/Noema src/noema/harness/loop.py.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, Protocol
 
 from noema_client.actions import validate_proposal
@@ -14,7 +15,7 @@ from noema_client.errors import FailureClass, NoemaActionRejected
 from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
 from noema_client.transport import CommandTransport
-from noema_client.types import ActionProposal, CommandResult, Observation, TurnResult
+from noema_client.types import ActionProposal, CommandResult, Observation, TurnResult, ValidatedAction
 
 # Rejections that will repeat for the same proposal against the same
 # observation. Re-selecting one of these is what let a single bad harvest
@@ -173,12 +174,14 @@ class Runner:
         aliases: dict[str, str] | None = None,
         *,
         auto_enter: bool = True,
+        dispatch_action: Callable[[ActionProposal, ValidatedAction], tuple[CommandResult, Observation | None]] | None = None,
     ) -> None:
         self.gateway = gateway  # CommandTransport: HTTP or WebSocket
         self.adapter = adapter
         self.policy = policy or ClientPolicy()
         self.aliases = dict(aliases or {})
         self.auto_enter = auto_enter
+        self.dispatch_action = dispatch_action
         self.breaker = CircuitBreaker(self.policy.max_consecutive_failures)
         self.observation: Observation | None = None
         self.memory: list[dict[str, Any]] = []
@@ -245,7 +248,7 @@ class Runner:
 
     def turn(self) -> TurnResult:
         if self.breaker.tripped:
-            if self.breaker.reason != "WORLD_INCIDENT" or not self._resume_if_active():
+            if self.dispatch_action is not None or self.breaker.reason != "WORLD_INCIDENT" or not self._resume_if_active():
                 return TurnResult(ok=False, stopped=True, reason=self.breaker.reason)
         obs = self.observation or to_observation({}, world_status=self.world_status)
         context = prepare_context(obs, self.memory, self.policy, avoid=dict(self.avoid))
@@ -268,10 +271,18 @@ class Runner:
             self.breaker.trip("WORLD_PAUSED")
             return TurnResult(ok=False, stopped=True, failure=FailureClass.WORLD_PAUSED, proposal=proposal)
         if validated.mutating and (obs.world_status or self.world_status or "").upper() == "INCIDENT":
-            if not self._resume_if_active():
+            if self.dispatch_action is not None or not self._resume_if_active():
                 self.breaker.trip("WORLD_INCIDENT")
                 return TurnResult(ok=False, stopped=True, failure=FailureClass.WORLD_INCIDENT, proposal=proposal)
-        result = self.gateway.send_command(validated.command, validated.arguments)
+        current_observation = None
+        if self.dispatch_action is not None:
+            result, current_observation = self.dispatch_action(proposal, validated)
+            if not result.ok:
+                code = str((result.error or {}).get("code") or "COMMAND_RECEIPT_MISSING")
+                return TurnResult(ok=False, stopped=True, reason=code, failure=result.failure,
+                                  proposal=proposal, result=result)
+        else:
+            result = self.gateway.send_command(validated.command, validated.arguments)
         err_code = str((result.error or {}).get("code") or "").upper()
         if (
             not result.ok
@@ -326,7 +337,11 @@ class Runner:
             self.breaker.record_success()
             self._refreshed.clear()
             self.last_stop_detail = None
-            self.ingest(result.observation, consequence=(result.observation or {}).get("consequence"), world_status=result.world_status)
+            if current_observation is not None:
+                self.observation = current_observation
+                self.world_status = current_observation.world_status
+            else:
+                self.ingest(result.observation, consequence=(result.observation or {}).get("consequence"), world_status=result.world_status)
             if self.observation and self.observation.last_consequence:
                 self.memory.append({"fact": str(self.observation.last_consequence), "source_sequence": self.observation.sequence})
                 self.memory = self.memory[-8:]

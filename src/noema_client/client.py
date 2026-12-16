@@ -11,9 +11,10 @@ import math
 import os
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urljoin, urlparse
 
 from noema_client._version import __version__
@@ -84,7 +85,26 @@ from noema_client.types import (
     PlayReport,
     StopReason,
     TurnResult,
+    ValidatedAction,
 )
+
+
+class PreparedPlayJournal(Protocol):
+    """Trusted Controller persistence used for opt-in HTTP play."""
+
+    expected_genesis_id: str
+
+    def begin(self, observation: Observation) -> None:
+        """Bind a new journal session to the verified opening observation."""
+        ...
+
+    def stage(self, proposal: ActionProposal, prepared: PreparedHttpAction) -> None:
+        """Persist the exact action before the client may send it."""
+        ...
+
+    def confirm(self, result: CommandResult) -> Observation | None:
+        """Return a fresh scoped observation after positively resolving the action."""
+        ...
 
 
 def _origin(url: str, *, websocket: bool = False) -> tuple[str, str, int]:
@@ -186,6 +206,7 @@ def _classify_stop(turn: TurnResult, runner: Runner) -> tuple[StopReason, str | 
         FailureClass.STORE_UNAVAILABLE,
         FailureClass.RATE_LIMITED,
         FailureClass.SETTLEMENT_RESYNC,
+        FailureClass.COMMAND_RECEIPT_MISSING,
         FailureClass.PROTOCOL,
     }:
         return StopReason.TRANSPORT_ERROR, code
@@ -733,9 +754,16 @@ class NoemaClient:
         Persist the result before the first send. One caller must own sequencing
         and settle its outstanding action before issuing another command.
         """
-        gateway, world, player, controller = self._prepared_http_scope()
+        scope = self._prepared_http_scope()
         proposal = expand_proposal(proposal, load_aliases(self.config_home))
         validated = validate_proposal(proposal, self.observation or to_observation({}), self.policy)
+        return self._freeze_prepared(scope, validated, idempotency_key, request_id)
+
+    def _freeze_prepared(
+        self, scope: tuple[HttpGateway, str, str, str], validated: ValidatedAction,
+        idempotency_key: str | None, request_id: str | None,
+    ) -> PreparedHttpAction:
+        gateway, world, player, controller = scope
         validate_prepared_policy(validated.command, validated.arguments, self.policy)
         envelope = gateway._prepare_envelope(
             validated.command, validated.arguments, world, idempotency_key, request_id,
@@ -813,6 +841,7 @@ class NoemaClient:
         adapter: Any | None = None,
         enter: bool = True,
         stop_event: threading.Event | None = None,
+        prepared_journal: PreparedPlayJournal | None = None,
     ) -> PlayReport:
         """Run one bounded autonomous session and report why it stopped.
 
@@ -820,15 +849,54 @@ class NoemaClient:
         duration alone runs until the clock expires; supplying both stops at
         whichever limit is reached first. Elapsed time is measured on a
         monotonic clock so a wall-clock change cannot end or extend a session.
+        Prepared play requires explicit HTTP, a bound genesis, and enter=False.
         """
         validate_play_bounds(max_actions=max_actions, duration=duration, cooldown=cooldown)
+        if prepared_journal is not None and (
+            enter or self.transport_pref != "http" or not prepared_journal.expected_genesis_id
+        ):
+            raise ValueError("prepared play requires HTTP, a bound genesis, and enter=False")
         gw = self._require_gateway()
+        if prepared_journal is not None and not isinstance(gw, HttpGateway):
+            raise ValueError("prepared play requires an active HTTP gateway")
+
+        def dispatch_prepared(proposal, validated):
+            assert prepared_journal is not None
+            identity = self.observation.identity if self.observation else None
+            if identity is None or identity.genesis_id != prepared_journal.expected_genesis_id:
+                raise identity_error("OBSERVATION_IDENTITY_MISMATCH", "prepared turn has no current bound genesis")
+            scope = self._prepared_http_scope()
+            key = f"req.{uuid.uuid4().hex}"
+            prepared = self._freeze_prepared(scope, validated, key, key)
+            prepared_journal.stage(proposal, prepared)
+            result = self.send_prepared_action(prepared, retries=0)
+            if not result.ok:
+                return result, None
+            if result.settled is True and result.raw and result.raw.get("request_id") == key:
+                current = prepared_journal.confirm(result)
+                if current is not None:
+                    bound = current.identity
+                    if bound is None or (
+                        bound.world_id, bound.genesis_id, bound.player_id, bound.controller_id
+                    ) != (identity.world_id, identity.genesis_id, identity.player_id, identity.controller_id):
+                        raise identity_error("OBSERVATION_IDENTITY_MISMATCH", "receipt confirmation changed scope")
+                    if bound.sequence < identity.sequence:
+                        raise identity_error("OBSERVATION_IDENTITY_MISMATCH", "receipt confirmation regressed sequence")
+                    return result, current
+            return CommandResult(
+                ok=False, request_id=key, idempotency_key=key, settled=False,
+                observation=None, http_status=None,
+                error={"code": "COMMAND_RECEIPT_MISSING", "message": "Prepared action remains pending."},
+                failure=FailureClass.COMMAND_RECEIPT_MISSING,
+            ), None
+
         runner = Runner(
             gw,
             adapter or FirstValidAffordanceAdapter(),
             self.policy,
             aliases=load_aliases(self.config_home),
             auto_enter=enter,
+            dispatch_action=dispatch_prepared if prepared_journal is not None else None,
         )
         if max_actions is None and duration is None:
             action_bound: int | None = self.policy.max_actions
@@ -868,7 +936,20 @@ class NoemaClient:
                             str(err.get("code") or opening_entry.failure.value),
                             str(err.get("message") or "enter failed"),
                         )
-                self.observe()
+                if prepared_journal is None:
+                    self.observe()
+                else:
+                    current = self.observe_readonly(
+                        require_identity=True, expected_genesis_id=prepared_journal.expected_genesis_id,
+                    )
+                    if current.raw.get("in_world") is not True:
+                        raise NoemaProtocolError("NOT_IN_WORLD", "Prepared play requires an existing inhabited session.",
+                                                 failure=FailureClass.PROTOCOL)
+                    if (current.world_status or "").upper() in {"PAUSED", "INCIDENT"}:
+                        status = current.world_status.upper()
+                        failure = FailureClass.WORLD_PAUSED if status == "PAUSED" else FailureClass.WORLD_INCIDENT
+                        raise_for_failure(failure, f"WORLD_{status}", "Prepared play requires an active world.")
+                    prepared_journal.begin(current)
                 runner.observation = self.observation
                 while True:
                     if interrupted():

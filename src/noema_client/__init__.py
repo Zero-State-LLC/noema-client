@@ -24,6 +24,7 @@ from noema_client.errors import (
     NoemaWorldPaused,
     ObservationIdentityError,
 )
+from noema_client.prepared import PreparedHttpAction
 from noema_client.types import (
     ActionProposal,
     Affordance,
@@ -49,6 +50,7 @@ __all__ = [
     "Observation",
     "ObservationIdentity",
     "ObservationIdentityError",
+    "PreparedHttpAction",
     "__version__",
     "appearance_schema",
     "distill_appearance_from_soul",

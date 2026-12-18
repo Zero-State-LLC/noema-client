@@ -330,6 +330,23 @@ def validate_proposal(proposal: ActionProposal, obs: Observation, policy: Client
     action = (proposal.action or "").upper()
     if not action:
         raise NoemaActionRejected("INVALID_PROPOSAL", "missing action", failure=FailureClass.INVALID_PROPOSAL)
+    if action == "WAIT_IF_CURRENT" or (action == "WAIT" and policy.guard_wait is not False):
+        if not policy.permits("WAIT_IF_CURRENT"):
+            raise NoemaActionRejected("POLICY_DENIED", "guarded wait gated by client policy",
+                                      failure=FailureClass.INVALID_PROPOSAL)
+        cycle = obs.cycle
+        args = proposal.arguments
+        if (
+            type(cycle) is not int or not 0 <= cycle < 2**53
+            or proposal.target_id is not None or not isinstance(args, dict)
+            or (action == "WAIT" and args)
+            or (action == "WAIT_IF_CURRENT" and (
+                type(args.get("expected_cycle")) is not int or args != {"expected_cycle": cycle}
+            ))
+        ):
+            raise NoemaActionRejected("INVALID_PROPOSAL", "guarded wait requires the observed cycle",
+                                      failure=FailureClass.INVALID_PROPOSAL)
+        return ValidatedAction(command="WAIT_IF_CURRENT", arguments={"expected_cycle": cycle}, mutating=True)
     args = dict(proposal.arguments or {})
     args.pop("line", None)
     operation = str(args.get("operation") or "").upper()

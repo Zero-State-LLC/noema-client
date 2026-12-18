@@ -62,6 +62,11 @@ class ClientPolicy:
     pacing_mode: str = "TURN"
     allowed_actions: list[str] = field(default_factory=list)
     denied_actions: list[str] = field(default_factory=list)
+    guard_wait: bool = False
+
+    def __post_init__(self) -> None:
+        if type(self.guard_wait) is not bool:
+            raise ValueError("guard_wait must be a bool")
 
     @property
     def trade_p2p_allowed(self) -> bool:
@@ -77,6 +82,8 @@ class ClientPolicy:
         denied = {a.upper() for a in self.denied_actions}
         if name in denied or (phase_l and f"{name}:{phase_l.upper()}" in denied):
             return False
+        if name == "WAIT_IF_CURRENT":
+            return self.guard_wait is True and self.permits("WAIT")
         if self.allowed_actions:
             allowed = {a.upper() for a in self.allowed_actions}
             if name not in allowed and not (phase_l and f"{name}:{phase_l.upper()}" in allowed):

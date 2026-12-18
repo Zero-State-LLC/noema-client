@@ -336,6 +336,24 @@ def validate_proposal(proposal: ActionProposal, obs: Observation, policy: Client
     phase = str(args.get("phase") or "").strip().lower() or None
     if not policy.permits(action, phase=phase) and not (operation and policy.permits(operation, phase=phase)):
         raise NoemaActionRejected("POLICY_DENIED", f"{action} gated by client policy", failure=FailureClass.INVALID_PROPOSAL)
+    site_ops = {"SURVEY_SITE", "EXTEND"}
+    if action in site_ops or operation in site_ops:
+        # A surveyed socket is not a visible entity. Never infer it from generic BUILD.
+        matches = [
+            a for a in obs.affordances
+            if a.raw.get("operation") == action and a.target_id == proposal.target_id
+        ]
+        if (
+            action not in site_ops or proposal.arguments or not isinstance(proposal.target_id, str)
+            or not proposal.target_id.strip() or len(matches) != 1 or not matches[0].available
+            or matches[0].raw.get("available") is not True
+            or matches[0].raw.get("verb") != "BUILD" or matches[0].raw.get("action") != "BUILD"
+            or matches[0].raw.get("acting_for") or matches[0].raw.get("office_id")
+        ):
+            raise NoemaActionRejected("INVALID_PROPOSAL", "invalid site offer", failure=FailureClass.INVALID_PROPOSAL)
+        return ValidatedAction(
+            command="BUILD", arguments={"operation": action, "entity_id": proposal.target_id}, mutating=True
+        )
     if not advertised(obs, action, operation or None):
         raise NoemaActionRejected("INVALID_PROPOSAL", f"{action} is not advertised", failure=FailureClass.INVALID_PROPOSAL)
     target = proposal.target_id

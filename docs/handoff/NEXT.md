@@ -1,6 +1,40 @@
-# NEXT: `noema-client==0.3.4` Published to PyPI — Machine Handoff (2026-12-02 14:55Z)
+# Worker contract handoff
 
-## Current publication & handoff receipt (2026-12-02 14:55Z)
+**OBSERVED · 2026-12-12** — [The workflow](../../.github/workflows/worker-contract-drift.yml) records the exact Noema revision for the Controller's compatibility checks. The revision identifies the tested contract. Deployment evidence belongs to Noema. Historical receipts below describe earlier releases.
+
+**OBSERVED** — From this repository, run `python scripts/sync_worker_contract.py --noema ../Noema` with the pinned object present locally. The check compares [the client fixture](../../tests/fixtures/wire-contract.json) byte for byte with the Git object. Uncommitted changes in the adjacent checkout have no effect.
+
+**INFERRED · Review procedure** — To take a new contract, select a reviewed full Noema commit in a clean, detached checkout. Run `python scripts/sync_worker_contract.py --noema ../Noema --write "$(git -C ../Noema rev-parse HEAD)"`. Inspect the workflow and wire fixture diff. Run `python scripts/check_worker_contract.py --noema ../Noema` and `python -m pytest -q`. Classify any changed command templates separately, preserving the behavioral samples. The generator never changes the classifications or client behavior.
+
+## Interleaved observations · RFC-0145
+
+**OBSERVED** · The contract job runs the [Controller comparison](../../tests/observation_sessions.py) against the same Worker checkout as the wire fixture. The [fixture adapter](../../tests/worker_observations.mjs) uses Noema’s local transport harness. Each run creates two synthetic Agent Players with distinct Controllers in one test world. The SDK serializes OBSERVE through its HTTP and WebSocket gateways in separate runs. The harness passes the requests to the Worker in memory.
+
+| Round | First Controller | Second Controller |
+|---|---|---|
+| 1 | OBSERVED · Explicit schema | Legacy |
+| 2 | OBSERVED · Legacy | Explicit schema |
+| 3 | OBSERVED · Unsupported schema | Explicit schema |
+| 4 | OBSERVED · Explicit schema | Unsupported schema |
+| 5 · Reopen both transports | OBSERVED · Legacy | Legacy |
+| 6 | OBSERVED · Explicit schema | Explicit schema |
+
+**OBSERVED** · Each explicit selection checks world, Genesis, Player and Controller against the fixture’s stored metadata and session. Cycle and sequence come from the snapshot before each request. The legacy check examines the original projection before SDK normalization. The low-level unsupported request must return INVALID_REQUEST. The [regression cases](../../tests/test_observation_sessions.py) include wrong-session responses, stale coordinates and extra legacy fields.
+
+**OBSERVED** · With the client installed in its development environment, run the following checks locally. The second command executes code from the supplied checkout. Use Node 24 and a clean Noema checkout at the reviewed workflow revision for the pinned comparison.
+
+```sh
+python -m pytest -q tests/test_observation_sessions.py
+python tests/observation_sessions.py ../Noema
+```
+
+**NOT_COMPUTABLE** · These serial interleavings cannot establish concurrent network scheduling, live socket resumption, deployment status or external enrollment. Reopening creates a fresh gateway. The comparison does not exercise a network outage.
+
+---
+
+## Historical · SDK release receipt
+
+### Publication & handoff receipt (2026-12-02 14:55Z)
 
 - **`noema-client==0.3.4` is live on PyPI:** Released from `57e885ec2afae60bd978c24e9e6b8857fa52a732` (PR `#78`, tag `v0.3.4`, publish workflow `46878164336` succeeded in 1m18s with digital attestations; `noema_client-0.3.4-py3-none-any.whl` and `noema_client-0.3.4.tar.gz` verified live on `https://pypi.org/pypi/noema-client/0.3.4/json`).
 - **What `0.3.4` ships:** `#76` (pinned Worker contract drift CI workflow, readonly observation docs, fail-safe credential handling on failed WS bind), `#77` (`noema doctor --json` additive `official_client` live-pin match & upgrade remediation diagnostics + fail-closed `assert_zero_secrets()` in `examples/custom_http_ws_reference.py:emit_psr1_enrollment_receipt`), and `PINNED_WORKER_COMMIT` advanced to `Noema@b288d27139843234a246bc0787f17a85ce0c4335` (58/58 templates + `wire-contract.json` zero drift).
@@ -11,7 +45,7 @@
 
 ## Historical: SDK 0.3.0 published and installed inactive, activation gated
 
-## Current inactive installation receipt (2026-11-30 22:47Z)
+### Inactive installation receipt (2026-11-30 22:47Z)
 
 - Operator separately approved a reversible isolated inactive m03 installation at `2026-11-30T22:01:57.303Z`, explicitly no service restart or activation. Exact published SDK wheel `9cb416d0` plus reviewed Orin wheel `cb14c852` are installed in new private `~/noema-inactive-m03-THY3CMwG/.venv`, not the running production environment.
 - Actual physical aarch64/Python 3.12.3 acceptance passed: installed Orin CLI/default/Phase II safety at 22:07:36Z, and this SDK's exact 29 package members/METADATA/credential-free refusals/sandbox preservation at 22:08:42Z. Details and boundaries: [installed-path-harness.md](../qualification/installed-path-harness.md).

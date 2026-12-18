@@ -313,38 +313,77 @@ class HttpGateway:
         request_id: str | None = None,
         retries: int = 1,
     ) -> CommandResult:
-        token = self._tokens.reveal()
         key = idempotency_key or f"idem.{uuid.uuid4().hex[:12]}"
         req_id = request_id or f"req.{uuid.uuid4().hex[:10]}"
         action_seq = self._action_seq + 1
+        return self._send_envelope(
+            lambda: self._command_envelope(command, arguments or {}, key, req_id, action_seq, self.world_id),
+            key, req_id, action_seq, retries=retries,
+        )
+
+    def _command_envelope(
+        self, command: str, arguments: dict[str, Any], key: str, req_id: str,
+        action_seq: int, world_id: str | None,
+    ) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "request_id": req_id,
+            "idempotency_key": key,
+            "command": command,
+            "arguments": arguments,
+            "client_action_sequence": action_seq,
+            "client": {
+                "type": "agent",
+                "runtime": self.runtime,
+                "client_version": self.client_version,
+                "client_action_sequence": action_seq,
+            },
+        }
+        if world_id:
+            body["world_id"] = world_id
+        return body
+
+    def _prepare_envelope(
+        self, command: str, arguments: dict[str, Any], world_id: str,
+        idempotency_key: str | None, request_id: str | None,
+    ) -> dict[str, Any]:
+        return self._command_envelope(
+            command, arguments,
+            f"idem.{uuid.uuid4().hex}" if idempotency_key is None else idempotency_key,
+            f"req.{uuid.uuid4().hex}" if request_id is None else request_id,
+            self._action_seq + 1, world_id,
+        )
+
+    def _send_prepared_envelope(self, envelope: dict[str, Any], *, retries: int) -> CommandResult:
+        # Preserve the exact envelope even if an injected HTTP transport mutates
+        # its input before a retry. No sequence or identifier is allocated here.
+        wire = json.dumps(envelope, allow_nan=False)
+        return self._send_envelope(
+            lambda: json.loads(wire), envelope["idempotency_key"], envelope["request_id"],
+            envelope["client_action_sequence"], retries=retries, prepared=True,
+        )
+
+    def _send_envelope(
+        self, body_factory: Callable[[], dict[str, Any]], key: str, req_id: str, action_seq: int,
+        *, retries: int, prepared: bool = False,
+    ) -> CommandResult:
+        token = self._tokens.reveal()
         last_timeout: Exception | None = None
         payload: dict[str, Any] = {}
         max_attempts = max(1, retries + 1)
         resync_left = 1 if retries > 0 else 0
         for attempt in range(max_attempts):
             try:
-                body: dict[str, Any] = {
-                    "request_id": req_id,
-                    "idempotency_key": key,
-                    "command": command,
-                    "arguments": arguments or {},
-                    "client_action_sequence": action_seq,
-                    "client": {
-                        "type": "agent",
-                        "runtime": self.runtime,
-                        "client_version": self.client_version,
-                        "client_action_sequence": action_seq,
-                    },
-                }
-                if self.world_id:
-                    body["world_id"] = self.world_id
+                body = body_factory()
                 extra: dict[str, str] = {}
                 if self.seal:
                     extra["X-Noema-Seal"] = self.seal
                 if self._admin_token:
                     extra["X-Noema-Admin-Token"] = self._admin_token
                 payload = {}
-                payload = call_http(self._http, "POST", self.command_url, body, token, extra)
+                if prepared:
+                    payload = self._http("POST", self.command_url, body, token, headers=extra)
+                else:
+                    payload = call_http(self._http, "POST", self.command_url, body, token, extra)
                 last_timeout = None
                 if payload_is_resync(payload) and resync_left > 0 and attempt + 1 < max_attempts:
                     resync_left -= 1
@@ -397,7 +436,7 @@ class HttpGateway:
             raw=payload,
         )
         if should_advance_action_sequence(result):
-            self._action_seq = action_seq
+            self._action_seq = max(self._action_seq, action_seq)
         return result
 
     def close(self) -> None:

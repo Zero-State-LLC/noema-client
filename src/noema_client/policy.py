@@ -63,10 +63,15 @@ class ClientPolicy:
     allowed_actions: list[str] = field(default_factory=list)
     denied_actions: list[str] = field(default_factory=list)
     guard_wait: bool = False
+    wait_outbox: str | None = None
 
     def __post_init__(self) -> None:
         if type(self.guard_wait) is not bool:
             raise ValueError("guard_wait must be a bool")
+        if self.wait_outbox is not None and (
+            not self.guard_wait or not isinstance(self.wait_outbox, str) or not self.wait_outbox.startswith("/")
+        ):
+            raise ValueError("wait_outbox requires guard_wait=True and an absolute private directory")
 
     @property
     def trade_p2p_allowed(self) -> bool:

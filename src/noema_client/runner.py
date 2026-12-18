@@ -15,6 +15,7 @@ from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
 from noema_client.transport import CommandTransport
 from noema_client.types import ActionProposal, CommandResult, Observation, TurnResult
+from noema_client.wait_outbox import OutboxBlocked, WaitCurrent, locked_outbox
 
 # Rejections that will repeat for the same proposal against the same
 # observation. Re-selecting one of these is what let a single bad harvest
@@ -190,6 +191,7 @@ class Runner:
         self._refreshed: set[str] = set()
         self.last_stop_detail: str | None = None
         self._pending_move_refusal: str | None = None
+        self.wait_dispatched = False
 
     def ingest(self, payload: dict[str, Any] | None, *, consequence: Any = None, world_status: str | None = None) -> Observation:
         self._pending_move_refusal = None
@@ -243,7 +245,46 @@ class Runner:
                 world_status=obs.world_status,
             )
 
+    def recover_wait(self) -> TurnResult | None:
+        """Run only pending HTTP recovery before opening a new play session."""
+        if self.policy.wait_outbox is None:
+            return None
+        return self._outbox_turn(recovery_only=True)
+
+    def _outbox_turn(self, *, recovery_only: bool) -> TurnResult | None:
+        box = None
+        self.wait_dispatched = False
+        if self.breaker.tripped and self.breaker.reason == "WAIT_OUTBOX_BLOCKED":
+            return TurnResult(ok=False, stopped=True, reason=self.breaker.reason, failure=FailureClass.PROTOCOL)
+        try:
+            with locked_outbox(self.policy, self.gateway) as box:
+                if not box.pending:
+                    return None if recovery_only else self._turn(box)
+                if not self.policy.permits("WAIT_IF_CURRENT"):
+                    raise OutboxBlocked
+                result = box.dispatch(self.observation)
+                previous = self.observation
+                seen = to_observation(result.observation)
+                if previous is None or previous.cycle is None or seen.cycle > previous.cycle or (
+                    seen.cycle == previous.cycle and previous.sequence is not None
+                    and seen.sequence is not None and seen.sequence > previous.sequence
+                ):
+                    self.ingest(result.observation, world_status=result.world_status)
+                return TurnResult(ok=True, stopped=True, reason="WAIT_OUTBOX_RECOVERED", result=result)
+        except WaitCurrent:
+            return TurnResult(ok=False, stopped=True, reason="WAIT_OUTBOX_CURRENT")
+        except OutboxBlocked:
+            self.breaker.trip("WAIT_OUTBOX_BLOCKED")
+            return TurnResult(ok=False, stopped=True, reason=self.breaker.reason, failure=FailureClass.PROTOCOL)
+        finally:
+            self.wait_dispatched = box is not None and box.dispatched
+
     def turn(self) -> TurnResult:
+        if self.policy.wait_outbox is not None:
+            return self._outbox_turn(recovery_only=False)
+        return self._turn()
+
+    def _turn(self, box=None) -> TurnResult:
         if self.breaker.tripped:
             if self.breaker.reason != "WORLD_INCIDENT" or not self._resume_if_active():
                 return TurnResult(ok=False, stopped=True, reason=self.breaker.reason)
@@ -271,7 +312,10 @@ class Runner:
             if not self._resume_if_active():
                 self.breaker.trip("WORLD_INCIDENT")
                 return TurnResult(ok=False, stopped=True, failure=FailureClass.WORLD_INCIDENT, proposal=proposal)
-        result = self.gateway.send_command(validated.command, validated.arguments)
+        if box is not None and validated.command == "WAIT_IF_CURRENT":
+            result = box.vote(obs, validated.arguments)
+        else:
+            result = self.gateway.send_command(validated.command, validated.arguments)
         err_code = str((result.error or {}).get("code") or "").upper()
         if (
             not result.ok

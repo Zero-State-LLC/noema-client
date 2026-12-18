@@ -151,6 +151,8 @@ class TurnResult:
 class StopReason(str, Enum):
     """Why an autonomous play session stopped. Always reported."""
 
+    WAIT_OUTBOX_CURRENT = "wait_outbox_current"
+    WAIT_OUTBOX_RECOVERED = "wait_outbox_recovered"
     ACTION_BOUND = "action_bound"
     DURATION_ELAPSED = "duration_elapsed"
     NO_PROPOSAL = "no_proposal"

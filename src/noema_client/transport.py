@@ -285,6 +285,7 @@ class HttpGateway:
         client_version: str = __version__,
         command_path: str = "/v1/command",
         world_id: str | None = None,
+        configured_world: str | None = None,
         seal: str | None = None,
         admin_token: str | None = None,
     ) -> None:
@@ -299,6 +300,7 @@ class HttpGateway:
         else:
             self.command_url = f"{self.base_url}{self.command_path}"
         self.world_id = world_id
+        self.configured_world = configured_world
         self.seal = seal
         self._admin_token = admin_token
         self.last_fallback_note: str | None = None
@@ -364,9 +366,10 @@ class HttpGateway:
 
     def _send_envelope(
         self, body_factory: Callable[[], dict[str, Any]], key: str, req_id: str, action_seq: int,
-        *, retries: int, prepared: bool = False,
+        *, retries: int, prepared: bool = False, outbox_token: str | None = None,
     ) -> CommandResult:
-        token = self._tokens.reveal()
+        # An outbox dispatch uses the same identity that was just verified against the record.
+        token = self._tokens.reveal() if outbox_token is None else outbox_token
         last_timeout: Exception | None = None
         payload: dict[str, Any] = {}
         max_attempts = max(1, retries + 1)
@@ -380,7 +383,10 @@ class HttpGateway:
                 if self._admin_token:
                     extra["X-Noema-Admin-Token"] = self._admin_token
                 payload = {}
-                if prepared:
+                if outbox_token is not None:
+                    # A TypeError after delivery must never trigger a second HTTP call.
+                    payload = self._http("POST", self.command_url, body, token, **({"headers": extra} if extra else {}))
+                elif prepared:
                     payload = self._http("POST", self.command_url, body, token, headers=extra)
                 else:
                     payload = call_http(self._http, "POST", self.command_url, body, token, extra)

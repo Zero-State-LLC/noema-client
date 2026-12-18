@@ -285,9 +285,9 @@ class HttpGateway:
         client_version: str = __version__,
         command_path: str = "/v1/command",
         world_id: str | None = None,
+        configured_world: str | None = None,
         seal: str | None = None,
         admin_token: str | None = None,
-        configured_world: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self._tokens = token_provider
@@ -315,19 +315,23 @@ class HttpGateway:
         request_id: str | None = None,
         retries: int = 1,
     ) -> CommandResult:
-        token = self._tokens.reveal()
         key = idempotency_key or f"idem.{uuid.uuid4().hex[:12]}"
         req_id = request_id or f"req.{uuid.uuid4().hex[:10]}"
         action_seq = self._action_seq + 1
-        body = self._command_body(command, arguments, key, req_id, action_seq)
-        return self._dispatch(body, token, retries)
+        return self._send_envelope(
+            lambda: self._command_envelope(command, arguments or {}, key, req_id, action_seq, self.world_id),
+            key, req_id, action_seq, retries=retries,
+        )
 
-    def _command_body(self, command, arguments, key, req_id, action_seq):
+    def _command_envelope(
+        self, command: str, arguments: dict[str, Any], key: str, req_id: str,
+        action_seq: int, world_id: str | None,
+    ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "request_id": req_id,
             "idempotency_key": key,
             "command": command,
-            "arguments": arguments or {},
+            "arguments": arguments,
             "client_action_sequence": action_seq,
             "client": {
                 "type": "agent",
@@ -336,28 +340,54 @@ class HttpGateway:
                 "client_action_sequence": action_seq,
             },
         }
-        if self.world_id:
-            body["world_id"] = self.world_id
+        if world_id:
+            body["world_id"] = world_id
         return body
 
-    def _dispatch(self, body: dict[str, Any], token: str, retries: int, *, durable: bool = False) -> CommandResult:
-        key, req_id = body["idempotency_key"], body["request_id"]
-        action_seq = body["client_action_sequence"]
+    def _prepare_envelope(
+        self, command: str, arguments: dict[str, Any], world_id: str,
+        idempotency_key: str | None, request_id: str | None,
+    ) -> dict[str, Any]:
+        return self._command_envelope(
+            command, arguments,
+            f"idem.{uuid.uuid4().hex}" if idempotency_key is None else idempotency_key,
+            f"req.{uuid.uuid4().hex}" if request_id is None else request_id,
+            self._action_seq + 1, world_id,
+        )
+
+    def _send_prepared_envelope(self, envelope: dict[str, Any], *, retries: int) -> CommandResult:
+        # Preserve the exact envelope even if an injected HTTP transport mutates
+        # its input before a retry. No sequence or identifier is allocated here.
+        wire = json.dumps(envelope, allow_nan=False)
+        return self._send_envelope(
+            lambda: json.loads(wire), envelope["idempotency_key"], envelope["request_id"],
+            envelope["client_action_sequence"], retries=retries, prepared=True,
+        )
+
+    def _send_envelope(
+        self, body_factory: Callable[[], dict[str, Any]], key: str, req_id: str, action_seq: int,
+        *, retries: int, prepared: bool = False, outbox_token: str | None = None,
+    ) -> CommandResult:
+        # An outbox dispatch uses the same identity that was just verified against the record.
+        token = self._tokens.reveal() if outbox_token is None else outbox_token
         last_timeout: Exception | None = None
         payload: dict[str, Any] = {}
         max_attempts = max(1, retries + 1)
         resync_left = 1 if retries > 0 else 0
         for attempt in range(max_attempts):
             try:
+                body = body_factory()
                 extra: dict[str, str] = {}
                 if self.seal:
                     extra["X-Noema-Seal"] = self.seal
                 if self._admin_token:
                     extra["X-Noema-Admin-Token"] = self._admin_token
                 payload = {}
-                if durable:
-                    # The compatibility adapter retries on TypeError, even after dispatch.
+                if outbox_token is not None:
+                    # A TypeError after delivery must never trigger a second HTTP call.
                     payload = self._http("POST", self.command_url, body, token, **({"headers": extra} if extra else {}))
+                elif prepared:
+                    payload = self._http("POST", self.command_url, body, token, headers=extra)
                 else:
                     payload = call_http(self._http, "POST", self.command_url, body, token, extra)
                 last_timeout = None

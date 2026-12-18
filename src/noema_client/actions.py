@@ -412,3 +412,26 @@ def validate_proposal(proposal: ActionProposal, obs: Observation, policy: Client
         mapped = _resolve_entity_argument(obs, mapped, target)
         return ValidatedAction(command="COMMIT", arguments=mapped, mutating=True)
     raise NoemaActionRejected("INVALID_PROPOSAL", f"unknown action {action}", failure=FailureClass.INVALID_PROPOSAL)
+
+
+def validate_prepared_policy(command: str, arguments: dict[str, Any], policy: ClientPolicy) -> None:
+    """Check a canonical mutating envelope against the current local policy."""
+    operation = arguments.get("operation")
+    if command == "BUILD" and isinstance(operation, str) and operation in _BUILD:
+        action = operation
+    elif command == "COMMIT" and isinstance(operation, str) and operation in _COMMIT.values():
+        action = operation
+    elif command in _DIRECT and _DIRECT[command][1] and "operation" not in arguments:
+        action = command
+    else:
+        raise NoemaActionRejected("INVALID_PROPOSAL", "unknown or nonmutating prepared action",
+                                  failure=FailureClass.INVALID_PROPOSAL)
+    phase = arguments.get("phase")
+    if command == "TRADE" and phase is not None and (not isinstance(phase, str) or phase not in _TRADE_PHASES):
+        raise NoemaActionRejected("INVALID_PROPOSAL", "invalid prepared trade phase",
+                                  failure=FailureClass.INVALID_PROPOSAL)
+    phase = str(phase or "").strip().lower() or None
+    denied = {entry.upper() for entry in policy.denied_actions}
+    if command in denied or (phase and f"{command}:{phase.upper()}" in denied) or not policy.permits(action, phase=phase):
+        raise NoemaActionRejected("POLICY_DENIED", "prepared action gated by current client policy",
+                                  failure=FailureClass.INVALID_PROPOSAL)

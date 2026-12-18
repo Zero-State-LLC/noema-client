@@ -6,6 +6,7 @@ The model proposes. The client constrains and transports. NOEMA decides.
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import os
 import threading
@@ -16,7 +17,7 @@ from typing import Any
 from urllib.parse import urljoin, urlparse
 
 from noema_client._version import __version__
-from noema_client.actions import validate_proposal
+from noema_client.actions import validate_prepared_policy, validate_proposal
 from noema_client.adapters.scripted import FirstValidAffordanceAdapter
 from noema_client.aliases import (
     expand_aliases,
@@ -68,6 +69,7 @@ from noema_client.isolated import (
 )
 from noema_client.observations import prepare_context, to_observation
 from noema_client.policy import ClientPolicy
+from noema_client.prepared import PreparedHttpAction
 from noema_client.protocol import WebSocketGateway, derive_ws_url, is_retryable_ws_error
 from noema_client.redaction import collect_secrets
 from noema_client.runner import Runner
@@ -714,6 +716,73 @@ class NoemaClient:
             client_version=__version__,
         )
         return result
+
+    def _prepared_http_scope(self) -> tuple[HttpGateway, str, str, str]:
+        if self._gateway is None and self.transport_pref != "http":
+            raise NoemaProtocolError("PREPARED_HTTP_REQUIRED", "select HTTP transport for prepared actions")
+        gateway = self._require_gateway()
+        if not isinstance(gateway, HttpGateway):
+            raise NoemaProtocolError("PREPARED_HTTP_REQUIRED", "select HTTP transport for prepared actions")
+        credential = self._credential
+        identity = self.observation.identity if self.observation else None
+        world = self.world_id or (identity.world_id if identity else None)
+        if (
+            not credential or credential.controller_type != "agent"
+            or not credential.player_id or not credential.controller_id or not world
+        ):
+            raise NoemaProtocolError("PREPARED_SCOPE_REQUIRED", "bind an agent credential and world for prepared actions")
+        if (
+            (gateway.world_id and gateway.world_id != world)
+            or (credential.world_id and credential.world_id != world)
+            or not _same_origin(self.server, gateway.command_url)
+            or not _same_origin(self.server, credential.server)
+            or (identity and (identity.world_id, identity.player_id, identity.controller_id)
+                != (world, credential.player_id, credential.controller_id))
+        ):
+            raise NoemaProtocolError("PREPARED_SCOPE_MISMATCH", "prepared action scope differs from the active HTTP client")
+        return gateway, world, credential.player_id, credential.controller_id
+
+    def prepare_action(
+        self,
+        proposal: ActionProposal,
+        *,
+        idempotency_key: str | None = None,
+        request_id: str | None = None,
+    ) -> PreparedHttpAction:
+        """Validate a proposal and freeze its HTTP command without submitting it.
+
+        Persist the result before the first send. One caller must own sequencing
+        and settle its outstanding action before issuing another command.
+        """
+        gateway, world, player, controller = self._prepared_http_scope()
+        proposal = expand_proposal(proposal, load_aliases(self.config_home))
+        validated = validate_proposal(proposal, self.observation or to_observation({}), self.policy)
+        validate_prepared_policy(validated.command, validated.arguments, self.policy)
+        envelope = gateway._prepare_envelope(
+            validated.command, validated.arguments, world, idempotency_key, request_id,
+        )
+        return PreparedHttpAction.from_json(json.dumps({
+            "version": 1, "url": gateway.command_url, "player_id": player,
+            "controller_id": controller, "envelope": envelope,
+        }, allow_nan=False))
+
+    def send_prepared_action(
+        self, prepared: PreparedHttpAction, *, retries: int = 0,
+    ) -> CommandResult:
+        """Submit or replay the exact envelope with the current HTTP credentials.
+
+        Historical receipts can contain historical observations. Leave the
+        client's active observation alone so callers can reconcile or refresh it.
+        """
+        gateway, world, player, controller = self._prepared_http_scope()
+        record = prepared._record()
+        envelope = record["envelope"]
+        if (record["url"], envelope["world_id"], record["player_id"], record["controller_id"]) != (
+            gateway.command_url, world, player, controller,
+        ):
+            raise NoemaProtocolError("PREPARED_SCOPE_MISMATCH", "prepared action scope differs from the active HTTP client")
+        validate_prepared_policy(envelope["command"], envelope["arguments"], self.policy)
+        return gateway._send_prepared_envelope(envelope, retries=retries)
 
     def run_macro(self, line: str) -> list[CommandResult]:
         parsed = macro_steps_from_line(line)

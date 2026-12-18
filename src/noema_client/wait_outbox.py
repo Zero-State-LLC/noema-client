@@ -146,7 +146,7 @@ class WaitOutbox:
             _check(type(confirmed) is int and confirmed in (cycle, cycle+1))
         request, key = body["request_id"], body["idempotency_key"]
         _check(all(re.fullmatch(r"[A-Za-z0-9.:_-]{1,128}", v) for v in (request, key)))
-        expected = self.gateway._command_body("WAIT_IF_CURRENT", {"expected_cycle": cycle}, key, request, seq)
+        expected = self.gateway._command_envelope("WAIT_IF_CURRENT", {"expected_cycle": cycle}, key, request, seq, self.gateway.world_id)
         _check(_encode(body) == _encode(expected))
 
     def _save(self, record):
@@ -175,9 +175,9 @@ class WaitOutbox:
                        and args["expected_cycle"] >= self.record["confirmed_cycle"])
                 if args == self.record["body"]["arguments"]:
                     raise WaitCurrent
-            body = self.gateway._command_body(
+            body = self.gateway._command_envelope(
                 "WAIT_IF_CURRENT", args, idempotency_key or "idem."+uuid.uuid4().hex,
-                request_id or "req."+uuid.uuid4().hex, self.gateway._action_seq+1)
+                request_id or "req."+uuid.uuid4().hex, self.gateway._action_seq+1, self.gateway.world_id)
             self._save(dict(pending=True, identity=identity, body=body, confirmed_cycle=None))
         except WaitCurrent:
             raise
@@ -193,7 +193,11 @@ class WaitOutbox:
                 _check(identity == _identity(observation.raw))
             body = self.record["body"]
             self.dispatched = True
-            result = self.gateway._dispatch(json.loads(_encode(body)), self.token, 0, durable=True)
+            wire = _encode(body)
+            result = self.gateway._send_envelope(
+                lambda: json.loads(wire), body["idempotency_key"], body["request_id"],
+                body["client_action_sequence"], retries=0, outbox_token=self.token,
+            )
             raw = result.raw
             _check(result.ok and raw["ok"] is True and not result.error and result.http_status in (None, 200)
                    and raw["request_id"] == body["request_id"] and type(result.settled) is bool
